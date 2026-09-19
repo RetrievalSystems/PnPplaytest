@@ -5049,6 +5049,23 @@ if (travel.length > 0) {
                 return null;
             };
 
+            // Which crop TYPE Blue should take when a Bloom pick is open (not a board
+            // space -- Bloom hands over a crop token directly). Same priority order as
+            // its ingredient-seeking movement: whatever its next unheld spell is still
+            // missing, first, as long as there's inventory room for it; otherwise any
+            // type with room at all, so it never comes back empty.
+            const aiPickBloomCropType = (blueP) => {
+                const inv = blueP.inventory || {};
+                for (const spellKey of AI_SPELL_PRIORITY) {
+                    if ((blueP.spells || []).includes(spellKey)) continue;
+                    const need = SPELLS[spellKey].ingredients.find(ing =>
+                        (inv[ing] || 0) <= 0 && (inv[ing] || 0) < CROPS[ing].slots);
+                    if (need) return need;
+                }
+                const withRoom = Object.keys(CROPS).filter(ct => (inv[ct] || 0) < CROPS[ct].slots);
+                return withRoom[0] || null;
+            };
+
             // --- threat / teleport helpers -------------------------------------------
             // Yellow's held spells are unknown to Blue -- any card in hand is treated as
             // a presumed threat, not just the ones Blue could identify.
@@ -5347,6 +5364,33 @@ if (travel.length > 0) {
                 return () => clearTimeout(aiDelay);
             }, [gameState, zombieAttackReady, zombieHasMoved, spinning, showSpellChart, showOccurrence,
                 showCropPickOption, selectingTeleport, pendingSpellTarget, gameOver]);
+
+            // Resolve a Bloom crop pick on Blue's behalf -- see aiPickBloomCropType
+            // above for why this exists. Fires once per remaining pick (pickRemaining
+            // dropping re-triggers it), each with a short pause so it reads as a
+            // choice rather than an instant dump of crops.
+            useEffect(() => {
+                if (!aiEnabled || !gameState || gameOver) return;
+                if (gameState.currentPlayer !== 'blue') return;
+                if (!showSpellChart || spellChartMode !== 'bloomPickCrop') return;
+                if (pickRemaining <= 0) return;
+
+                const t = window.setTimeout(() => {
+                    try {
+                        const blue = gameState.players.blue;
+                        const pick = aiPickBloomCropType(blue);
+                        if (pick) {
+                            handleChartPickCrop(pick);
+                        } else {
+                            // Nothing has room -- bail out rather than hang the picker open forever.
+                            setSpellChartMode('view');
+                            setShowSpellChart(false);
+                            setPickRemaining(0);
+                        }
+                    } catch (e) {}
+                }, 700);
+                return () => window.clearTimeout(t);
+            }, [aiEnabled, gameState, gameOver, showSpellChart, spellChartMode, pickRemaining]);
 
 
             if (!gameState) return <div className="flex items-center justify-center h-screen bg-gradient-to-br from-amber-900 via-yellow-800 to-amber-700 text-white text-2xl">Loading...</div>;
