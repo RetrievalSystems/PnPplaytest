@@ -1621,10 +1621,12 @@ useEffect(() => {
                 const isFirst = !!gameState.firstMove?.[pkey];
                 if (isFirst) return;
 
-                // Only spin if it's YOUR turn
+                // Only spin if it's YOUR turn -- except in AI mode, where Blue has no
+                // separate browser tab of its own, so its turn is spun right here too
+                // (same wheel, same reveal you get, just landing for the opponent).
                 const isHost = (new URLSearchParams(window.location.search).get('role') || 'host') === 'host';
                 const myPlayer = isHost ? 'yellow' : 'blue';
-                if (pkey !== myPlayer) return;
+                if (pkey !== myPlayer && !aiEnabled) return;
 
                 // If an occurrence hasn't been spun for this turn yet, spin it automatically.
                 if (!wheelSpunThisTurn && !spinning && !showSpellChart && !showCropPickOption && !selectingTeleport && !gameState.awaitingCropPickDecision) {
@@ -3368,6 +3370,19 @@ switch(spellKey) {
                     if (spins >= total) {
                         clearInterval(interval);
                         setSpinning(false);
+
+                        // Blue has no human at the wheel to click a move and clear this
+                        // the way Yellow does -- so give the result a beat to be read,
+                        // then clear it ourselves so the AI's move can follow after a
+                        // pause instead of firing the instant it lands.
+                        const stNow = latestStateRef.current;
+                        if (aiEnabled && stNow && stNow.currentPlayer === 'blue') {
+                            window.setTimeout(() => {
+                                setShowOccurrence(false);
+                                setCurrentOccurrence(null);
+                                setSpinScale(1.0);
+                            }, 1600);
+                        }
                         // land slightly larger
                         setSpinScale(1.28);
                         applyOccurrence(occ);
@@ -5633,6 +5648,8 @@ return (
                             bottom: '23%',
                             width: '20%',
                             height: '20%',
+                            // Nudge: ~10px south, ~7px west (requested placement tweak).
+                            transform: 'translate(-7px, 10px)',
                             cursor: 'default',
                             pointerEvents: 'none',
                         filter: showSpellChart ? 'brightness(0.55) saturate(0.9)' : 'none',
