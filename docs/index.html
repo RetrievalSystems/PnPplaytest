@@ -3224,12 +3224,14 @@ switch(spellKey) {
                 
                 // Only Heal, Late Bloom, and Late Blight can be used immediately after crafting
                 const canUseImmediately = (spellKey === 'heal' || spellKey === 'lateBloom' || spellKey === 'lateBlight');
-                
-                // If spell was just crafted and it's not one of the immediate-use spells, cannot use it this turn
+
+                // If spell was just crafted and it's not one of the immediate-use spells, cannot use it this turn.
+                // Teleport is NOT an exception -- it can't be cast the same turn it's crafted, full stop. From the
+                // turn after, it works like any other held spell, including being cast from inside the abode.
                 if (justCrafted && !canUseImmediately) {
                     return false;
                 }
-                
+
                 // Frozen players cannot cast any spells this turn.
                 if (p.frozen) return false;
 
@@ -5020,6 +5022,30 @@ if (travel.length > 0) {
                 return sorted[0];
             };
 
+            // The village square, dead center of the board -- always where the single
+            // Foxglove card sits, and always where the angry mob appears the instant
+            // Villager Mood bottoms out. Both facts matter to the AI below.
+            const VILLAGE_SQUARE = '6F';
+
+            // --- fairness guard -------------------------------------------------------
+            // Blue must never see Yellow's hidden hand: which crops are in their
+            // inventory, or which specific spells they hold. Every AI decision
+            // function below is handed this sanitized view instead of the raw player
+            // object, so that information can't leak in now, or by accident in a
+            // future edit. Position, HP, abode/protection/frozen status, and spell
+            // COUNT (never identity -- a card-back count is all a real opponent could
+            // ever see) are all information that's genuinely visible on the physical
+            // board, so those pass through unchanged.
+            const aiOpponentView = (yellowP) => ({
+                position: yellowP.position,
+                hp: yellowP.hp,
+                inAbode: yellowP.inAbode,
+                protected: yellowP.protected,
+                protectionTurns: yellowP.protectionTurns,
+                frozen: yellowP.frozen,
+                spellCount: (yellowP.spells || []).length,
+            });
+
             // Which spell Blue would craft next, in priority order: attack spells
             // first, then heal (whenever it's not already at full health), then the
             // "in-between" utility spells.
@@ -5034,16 +5060,50 @@ if (travel.length > 0) {
                 return null;
             };
 
+            // How urgently Blue should steer clear of the village square right now,
+            // from 0 (no extra caution) to 3 (treat it as a no-go zone). There's no
+            // way to know in advance which turn (if any) will roll the "Unhappy
+            // Villagers" occurrence that tips Villager Mood over, so this is rising
+            // caution as the gauge climbs, never a certainty -- except once the mob
+            // has actually appeared, which makes the square an active hazard.
+            const aiFoxgloveRiskLevel = (state) => {
+                if (state.angryMob && !state.angryMob.retreating) return 3; // mob is out -- its own square is live danger
+                const mood = state.villagerMood || 1;
+                if (mood >= 4) return 2; // one bad roll from spawning right there
+                if (mood === 3) return 1;
+                return 0;
+            };
+
+            // Should Blue be willing to path through / stop on the village square at
+            // all right now? Getting a FIRST attack spell off the ground is worth a
+            // real gamble; topping up toward a second one when Blue already has
+            // teeth is not, and once the mob is actually out, the square is simply
+            // off-limits.
+            const aiVillageSquareOk = (state, blueP) => {
+                const risk = aiFoxgloveRiskLevel(state);
+                if (risk >= 3) return false;
+                if (risk >= 2) {
+                    const hasAnAttackSpell = (blueP.spells || []).includes('deathsBreath') ||
+                                              (blueP.spells || []).includes('fieryBlast');
+                    return !hasAnAttackSpell;
+                }
+                return true;
+            };
+
             // Nearest uncollected crop matching an ingredient Blue is still missing for
             // its next most-wanted (not-yet-held) spell -- lets movement drift toward
-            // what it actually needs instead of wandering aimlessly.
+            // what it actually needs instead of wandering aimlessly. Foxglove (the
+            // village square) is filtered out while it's too risky to be worth it --
+            // see aiVillageSquareOk.
             const aiNearestNeededIngredientSpace = (state, blueP) => {
+                const villageOk = aiVillageSquareOk(state, blueP);
                 for (const spellKey of AI_SPELL_PRIORITY) {
                     if ((blueP.spells || []).includes(spellKey)) continue;
                     const missing = SPELLS[spellKey].ingredients.filter(ing => (blueP.inventory[ing] || 0) <= 0);
                     if (!missing.length) continue;
-                    const candidates = Object.keys(state.crops || {}).filter(s =>
+                    let candidates = Object.keys(state.crops || {}).filter(s =>
                         state.crops[s] && !state.crops[s].collected && missing.includes(state.crops[s].type));
+                    if (!villageOk) candidates = candidates.filter(s => s !== VILLAGE_SQUARE);
                     if (candidates.length) return aiNearestSpace(blueP.position, candidates);
                 }
                 return null;
@@ -5069,7 +5129,59 @@ if (travel.length > 0) {
             // --- threat / teleport helpers -------------------------------------------
             // Yellow's held spells are unknown to Blue -- any card in hand is treated as
             // a presumed threat, not just the ones Blue could identify.
-            const aiYellowIsThreat = (yellowP) => (yellowP.spells || []).length > 0;
+            const aiYellowIsThreat = (yellowView) => yellowView.spellCount > 0;
+
+            const DANGER_FLEE_THRESHOLD = 10;
+
+            // A single weighted risk score standing in for everything that might hurt
+            // Blue right now. Nothing here is a certainty -- the mob might not even
+            // appear, Yellow's unidentified spells might not be the kind that can
+            // reach Blue, and Yellow's zombie (if any) might not be ordered to attack
+            // at all -- so each factor is weighted by proximity (closer = more likely
+            // to matter this turn) rather than treated as a guaranteed hit. Blue uses
+            // the combined score both to decide whether a threat is worth reacting to
+            // at all, and -- separately, see aiCanAffordToTank -- whether reacting
+            // means fleeing or just taking the hit.
+            const aiDangerScore = (state, blueP, yellowView) => {
+                let score = 0;
+
+                // The angry mob, once it actually exists and is hunting Blue.
+                if (state.angryMob && state.angryMob.target === 'blue' && !state.angryMob.retreating) {
+                    const d = getDistance(blueP.position, state.angryMob.position);
+                    score += Math.max(0, 6 - d) * 2;
+                }
+
+                // Yellow's zombie: genuinely unknown intent. It can move up to 3 spaces
+                // and still strike the same turn, so anything within that reach counts
+                // as rising, not certain, danger.
+                const yellowZombie = (state.zombies || []).find(z => z.owner === 'yellow');
+                if (yellowZombie) {
+                    const d = getDistance(blueP.position, yellowZombie.position);
+                    if (d <= 3) score += (4 - d) * 2;
+                }
+
+                // Yellow itself: any held spell is a presumed threat of unknown
+                // identity. Death's Breath (range 1) and Fiery Blast (range 3) are the
+                // only spells that can actually hurt Blue, so distance still matters.
+                if (yellowView.spellCount > 0) {
+                    const d = getDistance(blueP.position, yellowView.position);
+                    if (d <= 3) score += (4 - d) * 3;
+                }
+
+                return score;
+            };
+
+            // Even real danger doesn't always mean run. Blue will consider tanking a
+            // hit and pressing on with its own plan when it can clearly afford to --
+            // either it has HP to spare, or it can undo the damage right away (holds
+            // Heal) or very soon (has the ingredients and just needs one trip home).
+            const aiCanAffordToTank = (state, blueP) => {
+                const worstSingleHit = 4; // Death's Breath, the biggest single hit Blue can take
+                if (blueP.hp - worstSingleHit > 2) return true;
+                if ((blueP.spells || []).includes('heal') && canUseSpellNow('blue', 'heal')) return true;
+                if (!(blueP.spells || []).includes('heal') && canCraftSpell('heal', blueP.inventory)) return true;
+                return false;
+            };
 
             const aiFindSafeTeleportSpace = (state, yellowP) => {
                 let best = null, bestDist = -1;
@@ -5087,6 +5199,9 @@ if (travel.length > 0) {
                 const canDeathsBreath = (blueP.spells || []).includes('deathsBreath') && canUseSpellNow('blue', 'deathsBreath');
                 const canFieryBlast = (blueP.spells || []).includes('fieryBlast') && canUseSpellNow('blue', 'fieryBlast');
                 if (!canDeathsBreath && !canFieryBlast) return null;
+                // Whenever Death's Breath is available, push all the way to adjacency
+                // -- that's also Fiery Blast's range, so holding both lands the full
+                // combo in one engagement instead of settling for a single hit.
                 const range = canDeathsBreath ? 1 : 3;
                 if (getDistance(blueP.position, yellowP.position) <= range) return null; // already in range
                 let best = null, bestDist = Infinity;
@@ -5144,16 +5259,19 @@ if (travel.length > 0) {
                 const reachable = getValidMoves(zombie.position, 3, { mode: 'zombie', actorKey: 'blue' });
                 if (!reachable.length) return null;
 
-                const yellowP = state.players.yellow;
+                const yellowP = aiOpponentView(state.players.yellow);
                 if (reachable.includes(yellowP.position) && !yellowP.inAbode) {
                     return yellowP.position; // close enough to hunt -- go land the attack
                 }
 
                 const blueInv = state.players.blue.inventory;
+                const villageOk = aiVillageSquareOk(state, state.players.blue);
 
                 // Never deliberately land the zombie on a crop it can't actually collect
                 // (full inventory) -- that opens a pick/leave dialog the AI can't answer.
+                // Also respects the same village-square caution as Blue's own movement.
                 const safeReachable = reachable.filter(s => {
+                    if (!villageOk && s === VILLAGE_SQUARE) return false;
                     const c = state.crops[s];
                     if (!c || c.collected) return true;
                     return (blueInv[c.type] || 0) < CROPS[c.type].slots;
@@ -5171,10 +5289,11 @@ if (travel.length > 0) {
                 return aiNearestSpace(target, pool);
             };
 
-            // --- wizard movement: retreat home when in real danger, head home to
-            // craft once ingredients are ready, otherwise grab a reachable crop, stay
-            // wary of Yellow's unknown cards, close in when Blue is ready to attack, or
-            // drift toward whatever ingredient its next spell still needs ------------
+            // --- wizard movement: retreat home when in real danger (unless it's a risk
+            // worth tanking), head home to craft once ingredients are ready, otherwise
+            // grab a reachable crop, stay wary of Yellow's unknown cards and zombie,
+            // commit to closing in once the attack combo is actually ready, or drift
+            // toward whatever ingredient its next spell still needs ---------------------
             const aiPickBlueMove = (state, blueP, yellowP) => {
                 const reachable = getValidMoves(blueP.position, maxMoveDistance, { mode: 'player', actorKey: 'blue', allowEnterOwnAbode: true });
                 if (!reachable.length) return null;
@@ -5190,32 +5309,50 @@ if (travel.length > 0) {
                 const abodeReachableNow = !blueP.inAbode && reachable.some(s => abodeAdj.includes(s));
 
                 const threat = aiYellowIsThreat(yellowP);
-                const readyToAttack = ['deathsBreath', 'fieryBlast'].some(sp =>
-                    (blueP.spells || []).includes(sp) && canUseSpellNow('blue', sp));
 
-                // Danger check: the angry mob actively hunting Blue, an opponent-owned
-                // zombie, or Yellow itself (any held spell is a presumed threat, same as
-                // the wariness check below) within striking distance.
-                const mobThreatDist = (state.angryMob && state.angryMob.target === 'blue' && !state.angryMob.retreating)
-                    ? getDistance(blueP.position, state.angryMob.position) : Infinity;
-                const yellowZombieDist = (state.zombies || []).filter(z => z.owner === 'yellow')
-                    .reduce((min, z) => Math.min(min, getDistance(blueP.position, z.position)), Infinity);
-                const yellowDist = threat ? getDistance(blueP.position, yellowP.position) : Infinity;
-                const inSeriousDanger = !blueP.inAbode && Math.min(mobThreatDist, yellowZombieDist, yellowDist) <= 2;
+                // Only commit to the aggressive "close the gap" attack run once the
+                // combo is actually ready (both attack spells in hand), or when there's
+                // a good reason not to wait: a shot is already lined up right now, or a
+                // single spell would finish (or nearly finish) the fight outright. Short
+                // of that, holding exactly one attack spell is a reason to keep building
+                // toward the second rather than rushing in alone -- see aiPickWantedSpell.
+                const hasDeathsBreath = (blueP.spells || []).includes('deathsBreath') && canUseSpellNow('blue', 'deathsBreath');
+                const hasFieryBlast = (blueP.spells || []).includes('fieryBlast') && canUseSpellNow('blue', 'fieryBlast');
+                const hasBothAttacks = hasDeathsBreath && hasFieryBlast;
+                const oneAttackSpell = hasDeathsBreath !== hasFieryBlast;
+                const distNow = getDistance(blueP.position, yellowP.position);
+                const alreadyInRangeNow = hasDeathsBreath ? distNow <= 1 : (hasFieryBlast ? distNow <= 3 : false);
+                const finishingBlowAvailable = (hasDeathsBreath && yellowP.hp <= 4) || (hasFieryBlast && yellowP.hp <= 3);
+                const readyToAttack = hasBothAttacks || (oneAttackSpell && (alreadyInRangeNow || finishingBlowAvailable));
 
-                const attackRange = ((blueP.spells || []).includes('deathsBreath') && canUseSpellNow('blue', 'deathsBreath')) ? 1 : 3;
+                // Danger check: a single weighted score covering the angry mob, Yellow's
+                // unknown zombie, and Yellow's own unidentified spells -- see
+                // aiDangerScore. Real danger doesn't automatically mean flee: Blue may
+                // choose to tank a hit it can afford (aiCanAffordToTank) and keep
+                // pressing its own plan instead.
+                const danger = aiDangerScore(state, blueP, yellowP);
+                const inSeriousDanger = !blueP.inAbode && danger >= DANGER_FLEE_THRESHOLD;
+                const willingToTank = inSeriousDanger && aiCanAffordToTank(state, blueP);
+
+                const attackRange = hasDeathsBreath ? 1 : 3;
                 const canFightBackNow = readyToAttack && !yellowP.protected && !yellowP.inAbode &&
-                    getDistance(blueP.position, yellowP.position) <= attackRange;
-                const shouldFlee = inSeriousDanger && !canFightBackNow;
+                    distNow <= attackRange;
+                const shouldFlee = inSeriousDanger && !canFightBackNow && !willingToTank;
 
-                // PRIORITY 1: real danger with no good way to fight back -- run home.
-                // The abode is a genuine safe haven (players and the mob can't reach
-                // someone inside one), so this outranks even a free crop.
+                // PRIORITY 1: real danger with no good way to fight back, and not worth
+                // tanking -- run home. The abode is a genuine safe haven (players and
+                // the mob can't reach someone inside one), so this outranks even a free
+                // crop.
                 if (shouldFlee && abodeReachableNow) return abode;
 
                 // Never deliberately step onto a crop we can't actually collect (full
                 // inventory) -- that just opens a pick/leave dialog the AI can't answer.
+                // The village square gets the same risk-aware treatment as the
+                // ingredient-seeking movement below (see aiVillageSquareOk) -- a free
+                // crop isn't worth it if it's the mob's own doorstep right now.
+                const villageOk = aiVillageSquareOk(state, blueP);
                 const safeMoves = reachable.filter(s => {
+                    if (!villageOk && s === VILLAGE_SQUARE) return false;
                     const c = state.crops[s];
                     if (!c || c.collected) return true;
                     return (blueP.inventory[c.type] || 0) < CROPS[c.type].slots;
@@ -5238,7 +5375,7 @@ if (travel.length > 0) {
                     const distToYellow = getDistance(s, yellowP.position);
 
                     if (readyToAttack && !yellowP.protected && !yellowP.inAbode) {
-                        score += (20 - distToYellow); // close the gap to land an attack
+                        score += (20 - distToYellow); // close the gap to land the (combo) attack
                     } else if (threat && distToYellow <= 2) {
                         score -= (5 - distToYellow) * 8; // stay wary -- don't wander toward an armed opponent
                     }
@@ -5270,16 +5407,31 @@ if (travel.length > 0) {
                 const mobPos = state.angryMob?.position;
                 const mobAlsoInRange = !!(mobPos && getDistance(blueP.position, mobPos) <= 1 && !state.angryMob?.retreating);
 
+                const hasDeathsBreath = (blueP.spells || []).includes('deathsBreath') && canUseSpellNow('blue', 'deathsBreath');
+                const hasFieryBlast = (blueP.spells || []).includes('fieryBlast') && canUseSpellNow('blue', 'fieryBlast');
+
                 // Skip deathsBreath when the mob is ALSO in range at the same moment --
                 // that's the one case the game opens a target-choice UI for, which the
                 // AI can't answer, so it waits rather than risk casting into that UI.
-                if ((blueP.spells || []).includes('deathsBreath') && canUseSpellNow('blue', 'deathsBreath') &&
-                    yellowHittable && dist <= 1 && !mobAlsoInRange) {
+                if (hasDeathsBreath && yellowHittable && dist <= 1 && !mobAlsoInRange) {
                     return 'deathsBreath';
                 }
-                if ((blueP.spells || []).includes('fieryBlast') && canUseSpellNow('blue', 'fieryBlast') &&
-                    yellowHittable && dist <= 3) {
-                    return 'fieryBlast';
+                if (hasFieryBlast && yellowHittable && dist <= 3) {
+                    // Holding both attack spells but not yet adjacent: the better-timed
+                    // play is usually to close the last step and land both in the same
+                    // engagement (7 damage at once) rather than opening with Fiery Blast
+                    // alone and giving Yellow a free turn to flee, heal, or protect
+                    // before Death's Breath can follow up. Only break combo discipline
+                    // when the kill is basically on the table already, or when waiting
+                    // itself would be a real gamble (danger is already running high).
+                    const dangerNow = aiDangerScore(state, blueP, yellowP);
+                    const oneStepFromCombo = hasDeathsBreath && dist === 2 && dangerNow < DANGER_FLEE_THRESHOLD;
+                    const finishesNow = yellowP.hp <= 3;
+                    if (!oneStepFromCombo || finishesNow) {
+                        return 'fieryBlast';
+                    }
+                    // else: hold fire this turn -- movement already closed in as far as
+                    // it could, and the rest of the combo lands next turn.
                 }
                 if ((blueP.spells || []).includes('zombification') && canUseSpellNow('blue', 'zombification') &&
                     !(state.zombies || []).some(z => z.owner === 'blue')) {
@@ -5297,7 +5449,7 @@ if (travel.length > 0) {
                 const aiDelay = setTimeout(() => {
                     try {
                         const blue = gameState.players.blue;
-                        const yellow = gameState.players.yellow;
+                        const yellow = aiOpponentView(gameState.players.yellow);
 
                         // PHASE 1: a moved zombie that's now attack-ready commands its attack.
                         if (zombieAttackReady !== null && gameState.zombies && gameState.zombies[zombieAttackReady] &&
@@ -5321,11 +5473,13 @@ if (travel.length > 0) {
                         }
 
                         if (!gameState.hasMovedThisTurn) {
-                            // PHASE 3: teleport first if it's the right call -- escape danger,
-                            // or close the distance for an attack. Teleport doesn't consume the
-                            // move phase, so Blue still gets a normal move afterward either way.
+                            // PHASE 3: teleport first if it's the right call -- escape real
+                            // danger that isn't worth tanking, or close the distance for an
+                            // attack. Teleport doesn't consume the move phase, so Blue still
+                            // gets a normal move afterward either way.
                             if ((blue.spells || []).includes('teleport') && canUseSpellNow('blue', 'teleport')) {
-                                if (aiYellowIsThreat(yellow) && getDistance(blue.position, yellow.position) <= 2) {
+                                const danger = aiDangerScore(gameState, blue, yellow);
+                                if (danger >= DANGER_FLEE_THRESHOLD && !aiCanAffordToTank(gameState, blue)) {
                                     const safe = aiFindSafeTeleportSpace(gameState, yellow);
                                     if (safe) { aiTeleportTo(safe); return; }
                                 }
