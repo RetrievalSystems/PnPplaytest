@@ -17,8 +17,12 @@
             from { transform: rotate(0deg); }
             to { transform: rotate(360deg); }
         }
-        /* HOVER MAGNIFY: enlarge a crop on the board when the cursor is over its tile */
-        .relative.flex.items-center.justify-center.cursor-pointer:hover .hw-crop-live {
+        /* HOVER MAGNIFY: enlarge a crop on the board, but only when hovering its
+           name-tag strip specifically (the sliver at the top of the tile where a
+           pushed-down crop's title peeks out), not the whole square -- the square
+           is also the move-target click area, so revealing the crop on every
+           hover there was confusing. */
+        .hw-crop-nametag-zone:hover ~ .hw-crop-live {
             transform: scale(2.1) !important;
             z-index: 60 !important;
             transition: transform 0.15s ease-out !important;
@@ -3717,23 +3721,13 @@ setPickRemaining(count);
                     return;
                 }
                 
-                // Special case: Yellow's first move auto-advances to Blue
-                if (ns.firstMove && ns.firstMove[player] && player === 'yellow') {
+                // First move: just clear the flag (no crop wheel / Occurrence on a first
+                // move) -- turn-ending always requires a portrait click like everywhere
+                // else, so there's no auto-advance special case for Yellow here either.
+                if (ns.firstMove && ns.firstMove[player]) {
                     ns.firstMove[player] = false;
-                    ns.currentPlayer = 'blue';
-                    ns.turn = (ns.turn || 1) + 1;
-                    ns.hasMovedThisTurn = false;
-                    setMaxMoveDistance(3);
-                    setWheelSpunThisTurn(true);
-                    setGameState(ns);
-                    setSelectedSpace(null);
-                    setValidMoves([]);
-                    window.setTimeout(() => {
-                        autoShowCurrentMoves(ns, 3);
-                    }, 0);
-                    return;
                 }
-                
+
                 // For all other cases (including Blue's first move), just update state
                 // Player must click their portrait to end turn
                 setGameState(ns);
@@ -4509,56 +4503,15 @@ setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your port
                         return;
                     }
                 }
-// First-move rule: Yellow's very first move auto-advances to Blue (no wheel click).
+// First-move rule: a player's very first move doesn't trigger the crop wheel
+// / Occurrence (those start on their next turn) -- but otherwise behaves
+// like a normal turn end now, for both colours alike: the player clicks
+// their own portrait to pass the turn, exactly as on every other turn.
+// (Yellow's first move used to auto-advance straight to Blue without that
+// click, which was the one inconsistent case; Blue's first move already
+// worked this way.)
                 if (newState.firstMove && newState.firstMove[player]) {
                     newState.firstMove[player] = false;
-
-                    if (player === 'yellow') {
-                        // Switch to Blue immediately; no crop-wheel advance; no occurrence.
-                        newState.currentPlayer = 'blue';
-                        newState.turn = (newState.turn || 1) + 1;
-                        newState.hasMovedThisTurn = false;
-
-                        // Reset movement distance and allow moving without occurrence on this first move.
-                        setMaxMoveDistance(3);
-                        setWheelSpunThisTurn(true);
-
-                        // Clear Yellow's valid moves since it's now Blue's turn
-                        setSelectedSpace(null);
-                        setValidMoves([]);
-                        
-                        // Show message that it's now Blue's turn
-                        setTempMessage("Blue's turn — move up to 3 spaces", 2500);
-
-                        // Important: Update state first
-                        setGameState(newState);
-                        
-                        // Sync turn change to guest player using turn_end action
-                        if (window.syncAction && !window._syncingTurn) {
-                            window.setTimeout(() => {
-                                try {
-                                    window.syncAction('turn_end', {
-                                        currentPlayer: 'blue',
-                                        hasMovedThisTurn: false,
-                                        cropWheel: newState.cropWheel,
-                                        crops: newState.crops,
-                                        firstMove: true  // Flag for Blue's first move
-                                    });
-                                    console.log('✅ Yellow first move complete - synced turn to Blue');
-                                } catch(e) {
-                                    console.error('❌ Sync failed after Yellow first move:', e);
-                                }
-                            }, 50);
-                        }
-
-                        // Show Blue's valid moves
-                        window.setTimeout(() => {
-                            autoShowCurrentMoves(newState, 3);
-                        }, 100);
-                        return;
-                    }
-                    // Blue's first move behaves like a normal turn end: player will click the crop wheel to end.
-                    // (Occurrence wheel starts after Blue ends their first turn.)
                 }
 
                 setGameState(newState);
@@ -4694,6 +4647,15 @@ let travel = [];
 // If the mob was frozen, it simply doesn't move this turn (villager mood still ticks down).
 if (newState.angryMob.frozenTurns && newState.angryMob.frozenTurns > 0) {
     newState.angryMob.frozenTurns = Math.max(0, (newState.angryMob.frozenTurns || 0) - 1);
+} else if (newState.angryMob.position === targetPos && !newState.players[player].inAbode) {
+    // The target is already standing exactly where the mob is -- e.g. the mob
+    // just spawned under them, or they walked onto its square themselves
+    // during their own move. They're already caught, full stop: the "seed a
+    // first step" fallback below exists only to make progress toward a real
+    // gap, and picking an adjacent space here would only ever walk the mob
+    // AWAY from a target it's already touching. Treat this as a zero-distance
+    // catch instead of sending it wandering off.
+    travel.push(newState.angryMob.position);
 } else {
     // If target is NOT in an abode, use shortest-path to try to catch them.
     if (!newState.players[player].inAbode) {
@@ -5020,6 +4982,41 @@ if (travel.length > 0) {
                     return a.localeCompare(b); // deterministic tie-break, no randomness
                 });
                 return sorted[0];
+            };
+
+            // Vitality lets a player sweep every crop along the whole path to wherever
+            // they end their move, not just the one they stop on -- movePlayer already
+            // does this automatically for any destination Blue picks (see its isVitality
+            // branch). The only gap is destination CHOICE: the normal "nearest crop"
+            // logic stops at the first one, leaving free crops further down the same
+            // line on the table. This picks whichever reachable endpoint nets the most
+            // crops in one sweep (ties broken toward going further), while refusing any
+            // path that would cross a crop Blue's inventory is already full for (that
+            // opens a pick/leave dialog the AI has no UI to answer) or cross the village
+            // square while that's too risky (see aiVillageSquareOk).
+            const aiVitalityBestDestination = (state, blueP, candidates) => {
+                const villageOk = aiVillageSquareOk(state, blueP);
+                let best = null, bestCount = 0, bestDist = -1;
+                candidates.forEach(dest => {
+                    if (dest === blueP.position) return;
+                    const path = getPathBetween(blueP.position, dest, { mode: 'player', actorKey: 'blue', allowEnterOwnAbode: true }) || [];
+                    if (!path.length) return;
+                    const seen = { ...blueP.inventory };
+                    let count = 0;
+                    for (const space of path) {
+                        if (!villageOk && space === VILLAGE_SQUARE) return; // whole direction off-limits -- skip this destination
+                        const c = state.crops[space];
+                        if (!c || c.collected) continue;
+                        const have = seen[c.type] || 0;
+                        if (have >= CROPS[c.type].slots) return; // would hit a full slot mid-path -- skip this destination entirely
+                        seen[c.type] = have + 1;
+                        count++;
+                    }
+                    if (count > bestCount || (count > 0 && count === bestCount && path.length > bestDist)) {
+                        best = dest; bestCount = count; bestDist = path.length;
+                    }
+                });
+                return bestCount > 0 ? best : null;
             };
 
             // The village square, dead center of the board -- always where the single
@@ -5358,6 +5355,13 @@ if (travel.length > 0) {
                     return (blueP.inventory[c.type] || 0) < CROPS[c.type].slots;
                 });
                 const pool = safeMoves.length ? safeMoves : reachable;
+
+                // Vitality: sweep for the best multi-crop destination instead of just
+                // grabbing the nearest single crop -- see aiVitalityBestDestination.
+                if (maxMoveDistance === 6) {
+                    const sweep = aiVitalityBestDestination(state, blueP, pool);
+                    if (sweep) return sweep;
+                }
 
                 const cropMoves = pool.filter(s => aiCropIsWorthGrabbing(state, s, blueP.inventory));
                 if (cropMoves.length) return aiNearestSpace(blueP.position, cropMoves);
@@ -6122,6 +6126,19 @@ return (
                                                 />
                                             )}
 
+
+                                            {crop && (
+                                                <div
+                                                    className="absolute hw-crop-nametag-zone"
+                                                    style={{
+                                                        top: 0,
+                                                        left: 0,
+                                                        width: '100%',
+                                                        height: '24%',
+                                                        zIndex: 5
+                                                    }}
+                                                />
+                                            )}
 
                                             {crop && (
                                                 <CropIcon
