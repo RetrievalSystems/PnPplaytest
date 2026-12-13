@@ -754,6 +754,8 @@ to   { transform: translateY(-20%); } /* adjust pan amount if needed */
             hpBars: './images/hp-bars.jpg',
             yellowWizard: './images/yellow-wizard.png',
            blueWizard: './images/blue-wizard.png',
+            purpleWizard: './images/purple-wizard.png',
+            hud3p: './images/HUD3P.jpg',
             yellowWizard1: './images/yellowwizard1.png',
             yellowWizard2: './images/yellowwizard2.png',
             yellowWizard3: './images/yellowwizard3.png',
@@ -937,10 +939,11 @@ const CropIcon = ({ type, style, className }) => {
         rows.forEach(row => cols.forEach(col => VALID_SPACES.push(`${row}${col}`)));
         [2,3,4,5,7,8,9,10].forEach(row => ['A', 'F', 'K'].forEach(col => VALID_SPACES.push(`${row}${col}`)));
 
-        const ABODES = { yellow: '11A', blue: '1K' };
+        const ABODES = { yellow: '11A', blue: '1K', purple: '11K' };
 
-// Unused corner abodes that should NOT be spaces (not in play)
-const UNUSED_ABODES = ['1A','11K'];
+// Unused corner abodes that should NOT be spaces (not in play).
+// '11K' used to be here too -- it's now Purple's abode (the 3rd-player corner).
+const UNUSED_ABODES = ['1A'];
 
 /* Abode movement (abodes are NOT normal spaces):
    - Abodes are not part of VALID_SPACES (not rendered as regular cells, not counted as steps).
@@ -950,6 +953,7 @@ const UNUSED_ABODES = ['1A','11K'];
 const ABODE_ADJ = {
   '11A': ['10A', '11B'], // yellow
   '1K':  ['1J', '2K'],   // blue
+  '11K': ['10K', '11J'], // purple
 };
 const ABODE_EXITS = ABODE_ADJ; // starting inside an abode, these are your two exits
 
@@ -1423,11 +1427,13 @@ const WHEEL_ONCE_PER_ROUND = true;
 	        cropWheel: 1,
 	        villagerMood: 1,
 	        crops: cropMap,
-	        players: {
+	        players: Object.assign({
 	            yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false },
 	            blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false }
-	        },
-	        firstMove: { yellow: true, blue: true },
+	        }, window.is3PMode ? {
+	            purple: { position: '11K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
+	        } : {}),
+	        firstMove: Object.assign({ yellow: true, blue: true }, window.is3PMode ? { purple: true } : {}),
 	        angryMob: null,
 	        zombies: [],
 	        hasMovedThisTurn: false
@@ -1437,7 +1443,17 @@ const WHEEL_ONCE_PER_ROUND = true;
 	function HerbalistWizards() {
 	            // Determine local player from URL
 	            const localPlayerKey = (new URLSearchParams(window.location.search).get('role') || 'host') === 'host' ? 'yellow' : 'blue';
-	            
+
+	            // 3-player mode: ?mode=3p adds Purple as a 2nd AI opponent (always
+	            // AI-controlled -- there's no human Purple slot). Everything that
+	            // needs to know "is Purple in this game" reads this one flag, so
+	            // normal 2-player games (including existing ?ai=true games) are
+	            // completely unaffected.
+	            const is3PMode = new URLSearchParams(window.location.search).get('mode') === '3p';
+	            window.is3PMode = is3PMode;
+	            const ACTIVE_PLAYERS = is3PMode ? ['yellow', 'blue', 'purple'] : ['yellow', 'blue'];
+	            window.ACTIVE_PLAYERS = ACTIVE_PLAYERS;
+
 const [charSelected, setCharSelected] = useState(null);
 const [charHoverIdx, setCharHoverIdx] = useState(null);
 	            const [gameState, setGameState] = useState(() => buildInitialState());
@@ -1464,12 +1480,14 @@ const [charHoverIdx, setCharHoverIdx] = useState(null);
                 if (!gameState) return;
                 const y = gameState.players?.yellow?.hp ?? 9;
                 const b = gameState.players?.blue?.hp ?? 9;
+                const p = gameState.players?.purple?.hp ?? 9;
                 setHpHits({
                     yellow: Math.max(0, 9 - y),
                     blue: Math.max(0, 9 - b),
+                    purple: Math.max(0, 9 - p),
                 });
-                lastHpRef.current = { yellow: y, blue: b };
-            }, [gameState?.players?.yellow?.hp, gameState?.players?.blue?.hp]);
+                lastHpRef.current = { yellow: y, blue: b, purple: p };
+            }, [gameState?.players?.yellow?.hp, gameState?.players?.blue?.hp, gameState?.players?.purple?.hp]);
                         const [mobAnimPath, setMobAnimPath] = useState([]);
             window.setMobAnimPath = setMobAnimPath;
 
@@ -1631,8 +1649,8 @@ useEffect(() => {
             const [gameOver, setGameOver] = useState(null);
             window.setGameOver = setGameOver;  // Expose for multiplayer sync
             const [showWinOverlay, setShowWinOverlay] = useState(false);
-            const [hpHits, setHpHits] = useState({ yellow: 0, blue: 0 });
-            const lastHpRef = useRef({ yellow: 9, blue: 9 });
+            const [hpHits, setHpHits] = useState({ yellow: 0, blue: 0, purple: 0 });
+            const lastHpRef = useRef({ yellow: 9, blue: 9, purple: 9 });
 
             // Chat system
             const [chatMessages, setChatMessages] = useState({ yellow: [], blue: [] });
@@ -2309,7 +2327,7 @@ window.addEventListener('keydown', handleKeyDown);
                             if (!prev) return prev;
                             const ns = { ...prev, players: { ...prev.players } };
                             const cropKeys = Object.keys(CROPS || {});
-                            ['yellow', 'blue'].forEach(pk => {
+                            (window.ACTIVE_PLAYERS || ['yellow', 'blue']).forEach(pk => {
                                 const pPrev = prev.players?.[pk] || {};
                                 const invPrev = pPrev.inventory || {};
                                 const inv = { ...invPrev };
@@ -2477,11 +2495,13 @@ useEffect(() => {
                     cropWheel: 1,
                     villagerMood: 1,
                     crops: cropMap,
-                    players: {
+                    players: Object.assign({
                         yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false },
                         blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false }
-                    },
-                    firstMove: { yellow: true, blue: true },
+                    }, is3PMode ? {
+                        purple: { position: '11K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
+                    } : {}),
+                    firstMove: Object.assign({ yellow: true, blue: true }, is3PMode ? { purple: true } : {}),
                     angryMob: null,
                     zombies: [],
                     hasMovedThisTurn: false
@@ -3771,10 +3791,13 @@ setPickRemaining(count);
                     try { triggerThawFx(snap.players[playerKey].position); } catch(e) {}
                     snap.players = { ...snap.players, [playerKey]: { ...snap.players[playerKey], frozen: false } };
                 }
-                // Yellow always goes first (see initial state), so Blue ending their turn
-                // is the point a round completes. When the house rule is off, every turn
-                // completes 'a round' as far as this check is concerned -- i.e. unchanged.
-                const completesRound = !WHEEL_ONCE_PER_ROUND || playerKey === 'blue';
+                // Yellow always goes first (see initial state), so the LAST player in
+                // the turn order ending their turn is the point a round completes --
+                // Blue in a 2-player game, Purple in a 3-player one. When the house
+                // rule is off, every turn completes 'a round' as far as this check is
+                // concerned -- i.e. unchanged.
+                const roundOrder = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                const completesRound = !WHEEL_ONCE_PER_ROUND || playerKey === roundOrder[roundOrder.length - 1];
                 if (completesRound) {
                 playSfxFile('wheel', { volume: 0.75, rate: 1.0 });
                 snap.cropWheel++;
@@ -3791,7 +3814,7 @@ setPickRemaining(count);
                     // skipped -- most commonly the outgoing player (since they're the one who just
                     // advanced the wheel past 12), but check both positions for correctness since a
                     // mass regrow resets the whole board regardless of whose turn it is.
-                    ['yellow', 'blue'].forEach(pk => {
+                    (window.ACTIVE_PLAYERS || ['yellow', 'blue']).forEach(pk => {
                         const standingPos = snap.players[pk].position;
                         if (snap.crops[standingPos] && !snap.crops[standingPos].collected) {
                             const regrowCropType = snap.crops[standingPos].type;
@@ -3835,7 +3858,8 @@ setPickRemaining(count);
                setZombieAttackReady(null);
                 
                 // Sync turn end to other player
-                const nextPlayer = snap.currentPlayer === 'yellow' ? 'blue' : 'yellow';
+                const turnCycle = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                const nextPlayer = turnCycle[(turnCycle.indexOf(snap.currentPlayer) + 1) % turnCycle.length];
                 if (window.syncAction && !window._syncingTurn) {
                     window.syncAction('turn_end', {
                         currentPlayer: nextPlayer,
@@ -3945,7 +3969,7 @@ const handleWheelClick = (e) => {
                     // skipped -- most commonly the outgoing player (since they're the one who just
                     // advanced the wheel past 12), but check both positions for correctness since a
                     // mass regrow resets the whole board regardless of whose turn it is.
-                    ['yellow', 'blue'].forEach(pk => {
+                    (window.ACTIVE_PLAYERS || ['yellow', 'blue']).forEach(pk => {
                         const standingPos = snap.players[pk].position;
                         if (snap.crops[standingPos] && !snap.crops[standingPos].collected) {
                             const regrowCropType = snap.crops[standingPos].type;
@@ -4615,6 +4639,13 @@ setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your port
                 const newState = {...stateSnapshot};
                 const player = newState.currentPlayer;
                 const opponent = player === 'yellow' ? 'blue' : 'yellow';
+                // Who actually goes next in turn order -- cycles through all active
+                // players (2 or 3), unlike `opponent` above which stays a simple
+                // yellow/blue pairing (still used below for mob-kill win credit; see
+                // the 3-player combat/win-condition pass for making that 3-way aware).
+                const activePlayersForTurn = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                const turnIdx = activePlayersForTurn.indexOf(player);
+                const nextPlayer = activePlayersForTurn[(turnIdx + 1) % activePlayersForTurn.length];
 
                 // Vitality only lasts for the active mover this turn
                 vitalityThisTurnRef.current = false;
@@ -4622,9 +4653,9 @@ setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your port
                 // End-of-turn housekeeping: crafting availability expires after this turn.
                 newState.players[player].craftedThisTurn = false;
 
-                // Decrement protection turns for BOTH players and clear when expired
+                // Decrement protection turns for all active players and clear when expired
                 // This ensures protection lasts for a full round (2 turn endings)
-                ['yellow', 'blue'].forEach(playerKey => {
+                activePlayersForTurn.forEach(playerKey => {
                     if (newState.players[playerKey].protectionTurns > 0) {
                         newState.players[playerKey].protectionTurns--;
                         console.log(`🛡️ ${playerKey === 'yellow' ? 'Yellow' : 'Blue'}'s protection: ${newState.players[playerKey].protectionTurns} turns remaining`);
@@ -4904,7 +4935,7 @@ if (travel.length > 0) {
                     }
                 }
 
-                newState.currentPlayer = opponent;
+                newState.currentPlayer = nextPlayer;
                 newState.turn++;
                 newState.firstMove[player] = false;
                 newState.hasMovedThisTurn = false;
@@ -4962,7 +4993,10 @@ if (travel.length > 0) {
             // gameState/zombieHasMoved/zombieAttackReady change re-triggers a fresh
             // invocation (fresh closure) for the next step, exactly like the rest of the
             // codebase already relies on for phase-to-phase sequencing.
-            const aiEnabled = new URLSearchParams(window.location.search).get('ai') === 'true';
+            // 3-player mode always means Blue AND Purple are AI (there's no human
+            // Blue/Purple slot in that mode) -- so ?mode=3p alone is enough, no need
+            // to also pass ?ai=true.
+            const aiEnabled = is3PMode || new URLSearchParams(window.location.search).get('ai') === 'true';
 
             // --- crop helpers -------------------------------------------------------
             const aiCropIsWorthGrabbing = (state, space, ownerInventory) => {
@@ -5792,11 +5826,11 @@ return (
             maxWidth: 'calc(100vh * 2048 / 1197)',
             maxHeight: 'calc(100vw * 1197 / 2048)'
         }}>
-            {/* Backboard HUD */}
-            <img 
-                className="hud" 
-                src={IMAGES.hud} 
-                alt="HUD" 
+            {/* Backboard HUD -- the 3-player layout swaps in Purple's portrait/rack/HP slot */}
+            <img
+                className="hud"
+                src={is3PMode ? IMAGES.hud3p : IMAGES.hud}
+                alt="HUD"
                 style={{
                     width: '100%',
                     height: '100%',
@@ -5832,6 +5866,25 @@ return (
                     backgroundRepeat: 'no-repeat'
                 }} />
             </div>
+            {is3PMode && (
+                /* Purple's HP marker -- placeholder position directly under Blue's,
+                   matching how the card rack sits under Blue's in HUD3P.jpg. Exact
+                   placement will likely need a nudge once we can see it rendered
+                   against the real HUD3P.jpg artwork. */
+                <div style={{ position: 'absolute',
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+                    <div style={{
+                        position: 'absolute',
+                        left: 0, right: 0,
+                        top: `${(hpHits.purple || 0) * 18.5 + 35}px`,
+                        transform: 'translateX(-10px)',
+                        height: '20px',
+                        background: `url(${IMAGES.hpVmMarker})`,
+                        backgroundSize: '100% 100%',
+                        backgroundRepeat: 'no-repeat'
+                    }} />
+                </div>
+            )}
 
             <div id="board-slot" ref={boardSlotRef} style={{
                 position: 'absolute',
@@ -6078,6 +6131,7 @@ return (
                                     const crop = gameState.crops[space];
                                     const yellow = gameState.players.yellow.position === space;
                                     const blue = gameState.players.blue.position === space;
+                                    const purple = !!(gameState.players.purple && gameState.players.purple.position === space);
                                     const canMove = validMoves.includes(space);
                                     const canMoveZombie = zombieValidMoves.includes(space);
                                     const mob = gameState.angryMob?.position === space;
@@ -6229,7 +6283,7 @@ return (
                                                     width: '67px', 
                                                     height: '67px', 
                                                     pointerEvents: 'none',
-                                                    transform: (yellow && blue) ? 'translateX(-18px)' : 'none'  // Move left when both present
+                                                    transform: (yellow && (blue || purple)) ? 'translateX(-18px)' : 'none'  // Move left when sharing a space with anyone
                                                 }}>
                                                     {gameState.players.yellow.protected && <div className="hw-aura hw-protect-aura" />}
                                                     {(gameState.players.yellow.frozen || gameState.players.yellow.freezeSfxPending) && <div className="hw-aura hw-freeze-aura" />}
@@ -6266,7 +6320,7 @@ return (
                                                     width: '67px', 
                                                     height: '67px', 
                                                     pointerEvents: 'none',
-                                                    transform: (yellow && blue) ? 'translateX(18px)' : 'none'  // Move right when both present
+                                                    transform: (blue && yellow) ? 'translateX(18px)' : (blue && purple) ? 'translateX(-18px)' : 'none'  // Move right when sharing a space with Yellow, left when sharing only with Purple
                                                 }}>
                                                     {gameState.players.blue.protected && <div className="hw-aura hw-protect-aura" />}
                                                     {(gameState.players.blue.frozen || gameState.players.blue.freezeSfxPending) && <div className="hw-aura hw-freeze-aura" />}
@@ -6288,10 +6342,47 @@ return (
                                                         src={localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard)}
                                                         alt="Blue wizard"
                                                         className="absolute"
-                                                        style={{ 
-                                                            width: '67px', 
-                                                            height: '67px', 
-                                                            objectFit: 'contain', 
+                                                        style={{
+                                                            width: '67px',
+                                                            height: '67px',
+                                                            objectFit: 'contain',
+                                                            filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
+                                                        }}
+                                                        draggable="false"
+                                                    />
+                                                </div>
+                                            )}
+                                            {purple && (
+                                                <div className="absolute" style={{
+                                                    width: '67px',
+                                                    height: '67px',
+                                                    pointerEvents: 'none',
+                                                    transform: (purple && (yellow || blue)) ? 'translateX(18px)' : 'none'  // Move right when sharing a space with anyone
+                                                }}>
+                                                    {gameState.players.purple.protected && <div className="hw-aura hw-protect-aura" />}
+                                                    {(gameState.players.purple.frozen || gameState.players.purple.freezeSfxPending) && <div className="hw-aura hw-freeze-aura" />}
+                                                    {gameState.players.purple.protected && (
+                                                        <>
+                                                            <div className="hw-particle" style={{ fontSize: '16px', animationDelay: '0.00s' }}>⭐</div>
+                                                            <div className="hw-particle" style={{ fontSize: '14px', left: '30%', top: '35%', animationDelay: '0.22s' }}>✨</div>
+                                                            <div className="hw-particle" style={{ fontSize: '14px', left: '70%', top: '32%', animationDelay: '0.46s' }}>✨</div>
+                                                        </>
+                                                    )}
+                                                    {(gameState.players.purple.frozen || gameState.players.purple.freezeSfxPending) && (
+                                                        <>
+                                                            <div className="hw-particle" style={{ fontSize: '16px', animationDelay: '0.10s' }}>❄️</div>
+                                                            <div className="hw-particle" style={{ fontSize: '14px', left: '30%', top: '35%', animationDelay: '0.34s' }}>❄️</div>
+                                                            <div className="hw-particle" style={{ fontSize: '14px', left: '72%', top: '38%', animationDelay: '0.58s' }}>❄️</div>
+                                                        </>
+                                                    )}
+                                                    <img
+                                                        src={IMAGES.purpleWizard}
+                                                        alt="Purple wizard"
+                                                        className="absolute"
+                                                        style={{
+                                                            width: '67px',
+                                                            height: '67px',
+                                                            objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
                                                         draggable="false"
@@ -7113,6 +7204,31 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             }}
                             draggable="false"
                         />
+                        {is3PMode && (
+                            /* Purple wizard portrait -- placeholder position directly under
+                               Blue's, matching the "card rack sits under Blue's" layout in
+                               HUD3P.jpg; likely needs a nudge once we see it live. Purple is
+                               always AI, so it always shows IMAGES.purpleWizard (no
+                               charSelected swap -- there's no human Purple). */
+                            <img
+                                src={IMAGES.purpleWizard}
+                                alt="Purple wizard portrait"
+                                style={{
+                                    position: 'absolute',
+                                    right: 'calc(3.5% - 65px)',
+                                    top: 'calc(29% - 10px)',
+                                    width: '9%',
+                                    height: 'auto',
+                                    aspectRatio: '1',
+                                    objectFit: 'contain',
+                                    objectPosition: 'center top',
+                                    filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
+                                    pointerEvents: 'none',
+                                    zIndex: 5999
+                                }}
+                                draggable="false"
+                            />
+                        )}
 
                         {/* Chat UI - Yellow Player */}
                         <div style={{
