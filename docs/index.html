@@ -6686,6 +6686,7 @@ return (
                 
                 const yellowSpells = (gameState.players.yellow.spells || gameState.players.yellow.spellCards || gameState.players.yellow.craftedSpells || gameState.players.yellow.crafted || []).slice(0, 9);
                 const blueSpells = (gameState.players.blue.spells || gameState.players.blue.spellCards || gameState.players.blue.craftedSpells || gameState.players.blue.crafted || []).slice(0, 9);
+                const purpleSpells = gameState.players.purple ? (gameState.players.purple.spells || []).slice(0, 9) : [];
 
                 const getSpellIdx = (k) => {
                     const order = ['freeze','heal','teleport','deathsBreath','fieryBlast','zombification','lateBlight','lateBloom','protection'];
@@ -6875,12 +6876,22 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             zIndex: 3000
                         })}
 
-                        {/* Right player bay */}
+                        {/* Right player bay -- quarter-sized in 3-player mode so Purple's rack fits underneath (HUD3P.jpg) */}
                         {renderGrid('blue', blueSpells, {
                             position: 'absolute',
                             right: '-2.2%',
                             top: '41%',
-                            width: '20%',
+                            width: is3PMode ? '5%' : '20%',
+                            zIndex: 3000
+                        })}
+
+                        {/* Purple's rack -- directly under Blue's, same quarter size. Position is a
+                            starting guess; expect to nudge once HUD3P.jpg is live. */}
+                        {is3PMode && gameState.players.purple && renderGrid('purple', purpleSpells, {
+                            position: 'absolute',
+                            right: '-2.2%',
+                            top: '52%',
+                            width: '5%',
                             zIndex: 3000
                         })}
 
@@ -7204,31 +7215,8 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             }}
                             draggable="false"
                         />
-                        {is3PMode && (
-                            /* Purple wizard portrait -- placeholder position directly under
-                               Blue's, matching the "card rack sits under Blue's" layout in
-                               HUD3P.jpg; likely needs a nudge once we see it live. Purple is
-                               always AI, so it always shows IMAGES.purpleWizard (no
-                               charSelected swap -- there's no human Purple). */
-                            <img
-                                src={IMAGES.purpleWizard}
-                                alt="Purple wizard portrait"
-                                style={{
-                                    position: 'absolute',
-                                    right: 'calc(3.5% - 65px)',
-                                    top: 'calc(29% - 10px)',
-                                    width: '9%',
-                                    height: 'auto',
-                                    aspectRatio: '1',
-                                    objectFit: 'contain',
-                                    objectPosition: 'center top',
-                                    filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
-                                    pointerEvents: 'none',
-                                    zIndex: 5999
-                                }}
-                                draggable="false"
-                            />
-                        )}
+                        {/* Purple's portrait is baked directly into HUD3P.jpg -- no floating
+                            portrait image needed here, unlike Yellow/Blue. */}
 
                         {/* Chat UI - Yellow Player */}
                         <div style={{
