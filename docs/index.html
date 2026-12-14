@@ -4368,12 +4368,17 @@ if (selectingTeleport) {
             const movePlayer = (dest) => {
                 const player = gameState.currentPlayer;
                 const newState = {...gameState};
-                // Create deep copies of nested objects to avoid shallow copy issues
+                // Create deep copies of nested objects to avoid shallow copy issues.
+                // Built from ALL players currently in state (2 or 3) -- rebuilding this
+                // as a hardcoded {yellow, blue} object used to silently drop Purple from
+                // state on every single move.
                 newState.firstMove = {...gameState.firstMove};
-                newState.players = {
-                    yellow: {...gameState.players.yellow, inventory: {...gameState.players.yellow.inventory}, spells: [...gameState.players.yellow.spells]},
-                    blue: {...gameState.players.blue, inventory: {...gameState.players.blue.inventory}, spells: [...gameState.players.blue.spells]}
-                };
+                const deepCopiedPlayers = {};
+                Object.keys(gameState.players).forEach(pk => {
+                    const p = gameState.players[pk];
+                    deepCopiedPlayers[pk] = { ...p, inventory: {...p.inventory}, spells: [...p.spells] };
+                });
+                newState.players = deepCopiedPlayers;
 
                 // Must move at least one space (no clicking your current space as a 'move')
                 if (dest === newState.players[player].position) {
@@ -8509,6 +8514,22 @@ if (data.type === 'move') {
     // Send our complete game state
     if (window.syncAction && window.latestStateRef && window.latestStateRef.current) {
       const state = window.latestStateRef.current;
+      const syncPlayers = {};
+      Object.keys(state.players).forEach(pk => {
+        const p = state.players[pk];
+        syncPlayers[pk] = {
+          position: p.position,
+          hp: p.hp,
+          inventory: p.inventory,
+          spells: p.spells,
+          spellsCraftedThisTurn: p.spellsCraftedThisTurn || [],
+          inAbode: p.inAbode,
+          frozen: p.frozen,
+          protected: p.protected,
+          protectionTurns: p.protectionTurns || 0,
+          freezeSfxPending: p.freezeSfxPending
+        };
+      });
       window.syncAction('full_state_response', {
         gameState: {
           currentPlayer: state.currentPlayer,
@@ -8518,32 +8539,7 @@ if (data.type === 'move') {
           villagerMood: state.villagerMood,
           angryMob: state.angryMob,
           zombies: state.zombies,
-          players: {
-            yellow: {
-              position: state.players.yellow.position,
-              hp: state.players.yellow.hp,
-              inventory: state.players.yellow.inventory,
-              spells: state.players.yellow.spells,
-              spellsCraftedThisTurn: state.players.yellow.spellsCraftedThisTurn || [],
-              inAbode: state.players.yellow.inAbode,
-              frozen: state.players.yellow.frozen,
-              protected: state.players.yellow.protected,
-              protectionTurns: state.players.yellow.protectionTurns || 0,
-              freezeSfxPending: state.players.yellow.freezeSfxPending
-            },
-            blue: {
-              position: state.players.blue.position,
-              hp: state.players.blue.hp,
-              inventory: state.players.blue.inventory,
-              spells: state.players.blue.spells,
-              spellsCraftedThisTurn: state.players.blue.spellsCraftedThisTurn || [],
-              inAbode: state.players.blue.inAbode,
-              frozen: state.players.blue.frozen,
-              protected: state.players.blue.protected,
-              protectionTurns: state.players.blue.protectionTurns || 0,
-              freezeSfxPending: state.players.blue.freezeSfxPending
-            }
-          }
+          players: syncPlayers
         }
       });
     }
@@ -8556,6 +8552,13 @@ if (data.type === 'move') {
       window._syncingState = true;
       window.setGameState(prev => {
         const gs = data.data.gameState;
+        const mergedPlayers = {};
+        Object.keys(prev.players).forEach(pk => {
+          mergedPlayers[pk] = { ...prev.players[pk] };
+        });
+        Object.keys(gs.players || {}).forEach(pk => {
+          mergedPlayers[pk] = { ...(prev.players[pk] || {}), ...gs.players[pk] };
+        });
         return {
           ...prev,
           currentPlayer: gs.currentPlayer,
@@ -8565,16 +8568,7 @@ if (data.type === 'move') {
           villagerMood: gs.villagerMood,
           angryMob: gs.angryMob,
           zombies: gs.zombies || [],
-          players: {
-            yellow: {
-              ...prev.players.yellow,
-              ...gs.players.yellow
-            },
-            blue: {
-              ...prev.players.blue,
-              ...gs.players.blue
-            }
-          }
+          players: mergedPlayers
         };
       });
       setTimeout(() => { window._syncingState = false; }, 100);
