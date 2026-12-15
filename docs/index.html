@@ -1428,8 +1428,8 @@ const WHEEL_ONCE_PER_ROUND = false;
 	        villagerMood: 1,
 	        crops: cropMap,
 	        players: Object.assign({
-	            yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false },
-	            blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false }
+	            yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false },
+	            blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
 	        }, window.is3PMode ? {
 	            purple: { position: '11K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
 	        } : {}),
@@ -2353,7 +2353,8 @@ window.addEventListener('keydown', handleKeyDown);
                 const oppName = (pkey === 'yellow') ? 'Blue' : 'Yellow';
 
                 if (gameOver) {
-                    setBaseMessage(`${(gameOver === 'yellow') ? 'Yellow' : 'Blue'} wins!`);
+                    const winnerName = gameOver.charAt(0).toUpperCase() + gameOver.slice(1);
+                    setBaseMessage(`${winnerName} wins!`);
                     return;
                 }
 
@@ -2496,8 +2497,8 @@ useEffect(() => {
                     villagerMood: 1,
                     crops: cropMap,
                     players: Object.assign({
-                        yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false },
-                        blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false }
+                        yellow: { position: '11A', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false },
+                        blue: { position: '1K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
                     }, is3PMode ? {
                         purple: { position: '11K', hp: 9, inventory: {}, spells: [], spellsCraftedThisTurn: [], inAbode: true, frozen: false, protected: false, protectionTurns: 0, craftAvailable: false, craftedThisTurn: false, eliminated: false }
                     } : {}),
@@ -2857,29 +2858,47 @@ useEffect(() => {
 const castSpellAction = (spellKey) => {
                 const newState = {...gameState};
                 const caster = newState.currentPlayer;
-                const opponent = caster === 'yellow' ? 'blue' : 'yellow';
+                // Every other player still in the match (2-player: exactly one, same as
+                // the old single hardcoded "opponent"; 3-player: up to two). Death's
+                // Breath / Fiery Blast hit every one of these within range at once (see
+                // their cases below); spells that can only ever make sense against a
+                // single target fall back to `opponent` -- resolved below to whichever
+                // one of these is the actual in-range/ambiguity-picked target.
+                const livingOpponents = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                    pk !== caster && newState.players[pk] && !newState.players[pk].eliminated);
+                let opponent = livingOpponents[0];
+                // An AI-controlled caster (Blue, or Purple in 3-player) has no UI to
+                // answer the "choose a target" picker below -- see where this is used.
+                const isAiCaster = aiEnabled && caster !== localPlayerKey;
                 /*__TARGETING_HELPERS__*/
                 const inRange = (from, to, r) => (to && from) ? (getDistance(from, to) <= r) : false;
                 const getSpellTargets = (spellKey) => {
                     const from = newState.players[caster].position;
-                    const oppPos = newState.players[opponent].position;
                     const mobPos = newState.angryMob?.position;
                     const t = [];
                     if (spellKey === 'freeze') {
                         // Freeze has NO range.
-                        if (!newState.players[opponent].inAbode && !newState.players[opponent].protected) {
-                            t.push({ kind: 'player', key: opponent, space: oppPos });
-                        }
+                        livingOpponents.forEach(oppKey => {
+                            if (!newState.players[oppKey].inAbode && !newState.players[oppKey].protected) {
+                                t.push({ kind: 'player', key: oppKey, space: newState.players[oppKey].position });
+                            }
+                        });
                         if (newState.angryMob && mobPos) {
                             t.push({ kind: 'mob', space: mobPos });
                         }
                     }
                     if (spellKey === 'deathsBreath') {
-                        if (inRange(from, oppPos, 1) && !newState.players[opponent].inAbode) t.push({ kind: 'player', key: opponent, space: oppPos });
+                        livingOpponents.forEach(oppKey => {
+                            const oppPos = newState.players[oppKey].position;
+                            if (inRange(from, oppPos, 1) && !newState.players[oppKey].inAbode) t.push({ kind: 'player', key: oppKey, space: oppPos });
+                        });
                         if (inRange(from, mobPos, 1) && newState.angryMob) t.push({ kind: 'mob', space: mobPos });
                     }
                     if (spellKey === 'fieryBlast') {
-                        if (inRange(from, oppPos, 3) && !newState.players[opponent].inAbode) t.push({ kind: 'player', key: opponent, space: oppPos });
+                        livingOpponents.forEach(oppKey => {
+                            const oppPos = newState.players[oppKey].position;
+                            if (inRange(from, oppPos, 3) && !newState.players[oppKey].inAbode) t.push({ kind: 'player', key: oppKey, space: oppPos });
+                        });
                         if (inRange(from, mobPos, 3) && newState.angryMob) t.push({ kind: 'mob', space: mobPos });
                     }
                     return t;
@@ -2921,14 +2940,35 @@ const castSpellAction = (spellKey) => {
 
                 
 
-                // If this spell can target either opponent or mob and BOTH are valid, ask the user to choose.
+                // If this spell can target more than one of (any living opponent, the
+                // mob) at once, it's exclusive-single-target -- ask the user to choose.
                 if (['freeze','deathsBreath'].includes(spellKey)) {
                     const targets = getSpellTargets(spellKey);
                     if (targets.length > 1) {
+                        if (isAiCaster) {
+                            // Can't answer the picker UI below -- auto-resolve instead of
+                            // stalling the AI's turn. Prefer finishing off whichever
+                            // living opponent is lowest on HP (the "go for the kill"
+                            // instinct) over the mob, since quelling the mob never wins
+                            // the match.
+                            const playerTargets = targets.filter(t => t.kind === 'player');
+                            const autoPick = playerTargets.length
+                                ? playerTargets.slice().sort((a, b) => newState.players[a.key].hp - newState.players[b.key].hp)[0]
+                                : targets[0];
+                            castSpellToTarget(spellKey, autoPick);
+                            return;
+                        }
                         setPendingSpellTarget({ spellKey, targets });
                         setHudMessage('choose target player');
                         return;
                     }
+                    // Not ambiguous -- resolve `opponent` to whichever specific living
+                    // opponent (if any) is the actual single valid target, rather than
+                    // leaving it defaulted to "the first living one" (which, in a
+                    // 3-player game with only one of two living opponents in range,
+                    // could be the wrong one).
+                    const onlyPlayerTarget = targets.find(t => t.kind === 'player');
+                    if (onlyPlayerTarget) opponent = onlyPlayerTarget.key;
                 }
 switch(spellKey) {
                     case 'heal':
@@ -3026,13 +3066,16 @@ switch(spellKey) {
                                 });
                             }
                             
-                            if (newState.players[opponent].hp <= 0) setGameOver(caster);
+                            if (newState.players[opponent].hp <= 0) {
+                                const winner = markEliminatedCheckWinner(newState, opponent);
+                                if (winner) setGameOver(winner);
+                            }
                         } else if (mobOk) {
                             // Mob abates immediately
                             triggerDeathsBreathHaze(from); // White expanding haze from caster
                             triggerCloud(from, mobPos);
                             triggerFx(mobPos, 'mob');
-                            
+
                             // Sync cloud effect and haze to opponent
                             if (window.syncAction && !window._syncingState) {
                                 window.syncAction('spell_effect', {
@@ -3041,7 +3084,7 @@ switch(spellKey) {
                                     to: mobPos
                                 });
                             }
-                            
+
                             window._mobAnimating = false; // Clear flag so mob can be removed
                             newState.angryMob = null;
                             console.log('☁️ Death\'s Breath abated the mob');
@@ -3071,17 +3114,21 @@ switch(spellKey) {
                     case 'fieryBlast': {
                         playSfxFile('fieryblast', { volume: 0.9 });
                         const from = newState.players[caster].position;
-                        const oppPos = newState.players[opponent].position;
 
-                        const oppOk = (getDistance(from, oppPos) <= 3) &&
-                                      !newState.players[opponent].protected &&
-                                      !newState.players[opponent].inAbode;
+                        // Every living opponent within range counts as its own hit --
+                        // in 3-player this can be both of them at once, not just one.
+                        const hittableOpponents = livingOpponents.filter(oppKey =>
+                            (getDistance(from, newState.players[oppKey].position) <= 3) &&
+                            !newState.players[oppKey].protected &&
+                            !newState.players[oppKey].inAbode);
+                        const oppOk = hittableOpponents.length > 0;
 
                         const mobPos = newState.angryMob?.position;
                         const mobOk = !!(mobPos && getDistance(from, mobPos) <= 3 && !newState.angryMob?.retreating);
-                        
+
                         console.log('🔥 Fiery Blast checks:', {
                             from,
+                            hittableOpponents,
                             mobPos,
                             distance: mobPos ? getDistance(from, mobPos) : 'N/A',
                             mobOk,
@@ -3096,7 +3143,7 @@ switch(spellKey) {
 
                         // Trigger the expanding sphere effect from caster's position
                         triggerFierySphere(from);
-                        
+
                         // Sync fiery sphere effect to opponent
                         if (window.syncAction && !window._syncingState) {
                             window.syncAction('spell_effect', {
@@ -3106,11 +3153,18 @@ switch(spellKey) {
                         }
 
                         // Hit ALL targets within 3 spaces
+                        let fieryBlastWinner = null;
                         if (oppOk) {
-                            newState.players[opponent].hp -= 3;
-                            try { playSfxFile('zombie', { volume: 0.45 }); } catch(e) {}
-                            triggerFx(oppPos, 'spell');
-                            if (newState.players[opponent].hp <= 0) setGameOver(caster);
+                            hittableOpponents.forEach(oppKey => {
+                                const oppPos = newState.players[oppKey].position;
+                                newState.players[oppKey].hp -= 3;
+                                try { playSfxFile('zombie', { volume: 0.45 }); } catch(e) {}
+                                triggerFx(oppPos, 'spell');
+                                if (newState.players[oppKey].hp <= 0) {
+                                    const winner = markEliminatedCheckWinner(newState, oppKey);
+                                    if (winner) fieryBlastWinner = winner;
+                                }
+                            });
                         }
                         if (mobOk) {
                             triggerFx(mobPos, 'mob');
@@ -3144,6 +3198,7 @@ switch(spellKey) {
                                 setTempMessage('Fiery Blast — the mob abates.', 2000);
                             }
                         }
+                        if (fieryBlastWinner) setGameOver(fieryBlastWinner);
                         break;
                     }
                     case 'zombification': {
@@ -3185,39 +3240,41 @@ switch(spellKey) {
                         newState.players[caster].protectionTurns = 2; // Lasts for 2 turn endings (full round)
                         console.log(`🛡️ ${caster === 'yellow' ? 'Yellow' : 'Blue'} cast Protection spell (lasts 2 turns)`);
                         
-                        // Destroy the OPPONENT's zombie (if they have one)
-                        const zombieIdx = (newState.zombies || []).findIndex(z => z.owner === opponent);
-                        if (zombieIdx !== -1) {
+                        // Destroy EVERY living opponent's zombie (if they have one) --
+                        // in 3-player there can be up to two to clear out, not just one.
+                        livingOpponents.forEach(oppKey => {
+                            const zombieIdx = (newState.zombies || []).findIndex(z => z.owner === oppKey);
+                            if (zombieIdx === -1) return;
                             const zombie = newState.zombies[zombieIdx];
                             const zombiePos = zombie.position;
-                            
+
                             // Trigger smoke poof at zombie's location
                             triggerFx(zombiePos, 'smoke');
-                            
+
                             // Play zombie death sound
                             try { playSfxFile('zombiedeath', { volume: 0.6 }); } catch(e) {}
-                            
+
                             // Remove the zombie
                             newState.zombies.splice(zombieIdx, 1);
-                            console.log(`💨 ${opponent === 'yellow' ? 'Yellow' : 'Blue'}'s zombie destroyed by Protection spell`);
-                            
+                            console.log(`💨 ${oppKey}'s zombie destroyed by Protection spell`);
+
                             // Sync zombie removal to opponent
                             if (window.syncAction && !window._syncingState) {
                                 window.syncAction('zombie_destroyed', {
                                     position: zombiePos,
-                                    owner: opponent
+                                    owner: oppKey
                                 });
                             }
-                        }
+                        });
                         break;
                 }
 
                 newState.players[caster].spells = newState.players[caster].spells.filter(s => s !== spellKey);
-                // Only check for game over if this was a damage-dealing spell
-                const damageSpells = ['fieryBlast', 'deathsBreath'];
-                if (damageSpells.includes(spellKey) && newState.players[opponent].hp <= 0) {
-                    setGameOver(caster);
-                }
+                // (Game-over / elimination checks for damage-dealing spells are handled
+                // inline inside the 'deathsBreath' and 'fieryBlast' cases above, via
+                // markEliminatedCheckWinner -- each one knows exactly which specific
+                // opponent(s) it actually hit, which a single blanket post-switch check
+                // here never could once there's more than one possible opponent.)
                 setGameState(newState);
                 
                 // Immediate sync for Protection spell (visual effect needs to show on both screens)
@@ -3292,10 +3349,14 @@ switch(spellKey) {
                 // Protection can be used any time during your turn (but respects justCrafted check)
                 if (spellKey === 'protection') return true;
 
+                // Every other living player -- in 3-player there can be two, and any ONE
+                // of them being a valid target is enough to make the spell usable.
+                const livingOthers = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                    pk !== playerKey && gameState.players[pk] && !gameState.players[pk].eliminated);
+
                 // Freeze has NO range requirement, but must have at least one valid target (opponent not protected/not in abode OR angry mob exists).
                 if (spellKey === 'freeze') {
-                    const opp = playerKey === 'yellow' ? 'blue' : 'yellow';
-                    const oppOk = !gameState.players[opp].protected && !gameState.players[opp].inAbode;
+                    const oppOk = livingOthers.some(opp => !gameState.players[opp].protected && !gameState.players[opp].inAbode);
                     const mobOk = !!gameState.angryMob;
                     return oppOk || mobOk;
                 }
@@ -3303,10 +3364,9 @@ switch(spellKey) {
                 // Death's Breath is only usable if there is a valid target (opponent adjacent/same OR angry mob adjacent/same).
                 if (spellKey === 'deathsBreath') {
                     if (p.inAbode) return false;
-                    const opp = playerKey === 'yellow' ? 'blue' : 'yellow';
-                    const dist = getDistance(p.position, gameState.players[opp].position);
-                    const oppOk = (dist <= 1) &&
-                                  !gameState.players[opp].protected && !gameState.players[opp].inAbode;
+                    const oppOk = livingOthers.some(opp =>
+                        getDistance(p.position, gameState.players[opp].position) <= 1 &&
+                        !gameState.players[opp].protected && !gameState.players[opp].inAbode);
                     const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
                     const mobOk = gameState.angryMob && (mobDist <= 1);
                     const result = oppOk || mobOk;
@@ -3316,10 +3376,9 @@ switch(spellKey) {
                                 // Fiery Blast is only usable if there is a valid target (opponent within 3 OR angry mob within 3).
                 if (spellKey === 'fieryBlast') {
                     if (p.inAbode) return false;
-                    const opp = playerKey === 'yellow' ? 'blue' : 'yellow';
-                    const dist = getDistance(p.position, gameState.players[opp].position);
-                    const oppOk = (dist <= 3) &&
-                                  !gameState.players[opp].protected && !gameState.players[opp].inAbode;
+                    const oppOk = livingOthers.some(opp =>
+                        getDistance(p.position, gameState.players[opp].position) <= 3 &&
+                        !gameState.players[opp].protected && !gameState.players[opp].inAbode);
                     const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
                     const mobOk = !!(gameState.angryMob && (mobDist <= 3));
                     const result = oppOk || mobOk;
@@ -3798,7 +3857,7 @@ setPickRemaining(count);
                 // Blue in a 2-player game, Purple in a 3-player one. When the house
                 // rule is off, every turn completes 'a round' as far as this check is
                 // concerned -- i.e. unchanged.
-                const roundOrder = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                const roundOrder = aliveTurnOrder(snap);
                 const completesRound = !WHEEL_ONCE_PER_ROUND || playerKey === roundOrder[roundOrder.length - 1];
                 if (completesRound) {
                 playSfxFile('wheel', { volume: 0.75, rate: 1.0 });
@@ -3860,7 +3919,7 @@ setPickRemaining(count);
                setZombieAttackReady(null);
                 
                 // Sync turn end to other player
-                const turnCycle = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                const turnCycle = aliveTurnOrder(snap);
                 const nextPlayer = turnCycle[(turnCycle.indexOf(snap.currentPlayer) + 1) % turnCycle.length];
                 if (window.syncAction && !window._syncingTurn) {
                     window.syncAction('turn_end', {
@@ -4214,7 +4273,10 @@ if (selectingTeleport) {
                 const zombie = newState.zombies[zombieIdx];
                 if (!zombie) return;
                 const player = newState.currentPlayer;
-                const opponent = player === 'yellow' ? 'blue' : 'yellow';
+                // Every other living player -- in 3-player, the zombie can end up
+                // standing on either one, not just a single hardcoded "opponent".
+                const livingOpponents = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                    pk !== player && newState.players[pk] && !newState.players[pk].eliminated);
 
                 // Must move at least 1 space (unless this is a commanded attack)
                 if (!opts.commandAttack && dest === zombie.position) return;
@@ -4226,7 +4288,6 @@ if (selectingTeleport) {
                         console.warn('🚫 Blocked zombie attack: zombie owner mismatch', zombie.owner, 'vs current', player);
                         return;
                     }
-                    const oppPos = newState.players[opponent].position;
                     const mobPos = newState.angryMob?.position || null;
 
                     // Attack angry mob (abates it)
@@ -4265,18 +4326,23 @@ if (selectingTeleport) {
                         return;
                     }
 
-                    // Attack opponent
-                    if (zombie.position === oppPos && !newState.players[opponent].inAbode) {
+                    // Attack opponent -- whichever living opponent the zombie actually
+                    // ended up standing on (at most one space can hold one, so this is
+                    // never ambiguous the way a ranged AOE spell can be).
+                    const targetKey = livingOpponents.find(pk =>
+                        zombie.position === newState.players[pk].position && !newState.players[pk].inAbode);
+                    if (targetKey) {
+                        const oppPos = newState.players[targetKey].position;
                         // Check if opponent has protection
-                        if (newState.players[opponent].protected) {
-                            const oppName = opponent === 'yellow' ? 'Yellow' : 'Blue';
+                        if (newState.players[targetKey].protected) {
+                            const oppName = targetKey.charAt(0).toUpperCase() + targetKey.slice(1);
                             setTempMessage(`Zombie attack negated — ${oppName} has protection.`, 2500);
                             triggerFx(oppPos, 'zombie');
                             // Zombie survives when attack is negated by protection
                             setZombieAttackReady(null);
                             // Protection is NOT consumed - it lasts the full round regardless
                         } else {
-                            newState.players[opponent].hp -= 3;
+                            newState.players[targetKey].hp -= 3;
                             try { playSfxFile('zombieattack', { volume: 0.55 }); } catch(e) {}
                             triggerFx(oppPos, 'zombie');
                             // add a little extra impact like the mob
@@ -4284,7 +4350,10 @@ if (selectingTeleport) {
                             // remove zombie after successful attack
                             newState.zombies.splice(zombieIdx, 1);
                             setZombieAttackReady(null);
-                            if (newState.players[opponent].hp <= 0) setGameOver(player);
+                            if (newState.players[targetKey].hp <= 0) {
+                                const winner = markEliminatedCheckWinner(newState, targetKey);
+                                if (winner) setGameOver(winner);
+                            }
                         }
                     }
                     setGameState(newState);
@@ -4306,9 +4375,11 @@ if (selectingTeleport) {
                 zombie.position = dest;
                 try { playSfxFile('zombie', { volume: 0.35 }); } catch(e) {}
 
-                // If it ends on the opponent OR the angry mob, it becomes "attack-ready"
+                // If it ends on any living opponent OR the angry mob, it becomes "attack-ready"
                 const mobPos2 = newState.angryMob?.position || null;
-                if ((dest === newState.players[opponent].position && !newState.players[opponent].inAbode) || (mobPos2 && dest === mobPos2)) {
+                const landedOnOpponent = livingOpponents.some(pk =>
+                    dest === newState.players[pk].position && !newState.players[pk].inAbode);
+                if (landedOnOpponent || (mobPos2 && dest === mobPos2)) {
                     setZombieAttackReady(zombieIdx);
                 } else {
                     setZombieAttackReady(null);
@@ -4642,15 +4713,34 @@ setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your port
                 return true; // No decision needed, continue with turn start
                 
             };
+            // All ACTIVE_PLAYERS (fixed once at game start) that are still alive, in
+            // turn order. window.ACTIVE_PLAYERS itself never shrinks mid-game -- this
+            // is the live, elimination-aware view of it, used everywhere turn order
+            // or "who's left" needs to skip someone who's already out.
+            const aliveTurnOrder = (state) => (window.ACTIVE_PLAYERS || ['yellow', 'blue'])
+                .filter(pk => state.players[pk] && !state.players[pk].eliminated);
+
+            // Marks a player eliminated (hp hit 0) and, if that leaves exactly one
+            // player standing, returns their key as the winner -- otherwise returns
+            // null and the match just continues with whoever's left. Replaces the old
+            // "any single kill ends the game" logic, which only ever worked for
+            // exactly 2 players; mutates state in place (same pattern as the rest of
+            // this file's reducers) so callers can keep building on the same newState
+            // before calling setGameState.
+            const markEliminatedCheckWinner = (state, deadKey) => {
+                if (!state.players[deadKey] || state.players[deadKey].eliminated) return null;
+                state.players[deadKey] = { ...state.players[deadKey], eliminated: true, hp: 0 };
+                const alive = aliveTurnOrder(state);
+                return alive.length <= 1 ? (alive[0] || null) : null;
+            };
+
             const endTurnFromSnapshot = (stateSnapshot) => {
                 const newState = {...stateSnapshot};
                 const player = newState.currentPlayer;
                 const opponent = player === 'yellow' ? 'blue' : 'yellow';
-                // Who actually goes next in turn order -- cycles through all active
-                // players (2 or 3), unlike `opponent` above which stays a simple
-                // yellow/blue pairing (still used below for mob-kill win credit; see
-                // the 3-player combat/win-condition pass for making that 3-way aware).
-                const activePlayersForTurn = window.ACTIVE_PLAYERS || ['yellow', 'blue'];
+                // Who actually goes next in turn order -- cycles through all active,
+                // still-alive players (2 or 3), skipping anyone already eliminated.
+                const activePlayersForTurn = aliveTurnOrder(newState);
                 const turnIdx = activePlayersForTurn.indexOf(player);
                 const nextPlayer = activePlayersForTurn[(turnIdx + 1) % activePlayersForTurn.length];
 
@@ -4882,9 +4972,15 @@ if (travel.length > 0) {
             newState.angryMob = { ...newState.angryMob, position: mobEnd, retreating: true, vanishing: false };
             newState.villagerMood = 1;
             
-            // Check for game over
+            // Check for game over -- mark elimination now (synchronously, as part of
+            // this same newState commit) so turn order skips this player from here
+            // on, but only ANNOUNCE the winner once the mob's retreat animation has
+            // had time to play out, same pacing as before.
             if (newState.players[player].hp <= 0) {
-                window.setTimeout(() => setGameOver(opponent), approachMs + 800 + retreatMs + 1000);
+                const mobKillWinner = markEliminatedCheckWinner(newState, player);
+                if (mobKillWinner) {
+                    window.setTimeout(() => setGameOver(mobKillWinner), approachMs + 800 + retreatMs + 1000);
+                }
             }
 
             // After approach + attack animation, animate the retreat space-by-space back to 6F.
@@ -4950,11 +5046,14 @@ if (travel.length > 0) {
                 // Clear crop pick decision flag from previous turn
                 newState.awaitingCropPickDecision = false;
                 
-                // Clear the spellsCraftedThisTurn list for the new current player (they're starting a fresh turn)
-                if (!newState.players[opponent].spellsCraftedThisTurn) {
-                    newState.players[opponent].spellsCraftedThisTurn = [];
+                // Clear the spellsCraftedThisTurn list for the new current player (they're
+                // starting a fresh turn) -- must be nextPlayer, not the old 2-way-only
+                // `opponent`, which in a 3-player game is only ever "the other of
+                // yellow/blue" and is never Purple.
+                if (!newState.players[nextPlayer].spellsCraftedThisTurn) {
+                    newState.players[nextPlayer].spellsCraftedThisTurn = [];
                 }
-                newState.players[opponent].spellsCraftedThisTurn = [];
+                newState.players[nextPlayer].spellsCraftedThisTurn = [];
                 
                 // Always advance the turn state first, THEN handle crop pick/leave on top.
                 // This prevents the turn from getting stuck if crop collection returns false.
@@ -5082,6 +5181,25 @@ if (travel.length > 0) {
                 spellCount: (yellowP.spells || []).length,
             });
 
+            // Every living opponent of myKey, as a sanitized view each (see
+            // aiOpponentView), sorted so [0] is whoever's worth focusing
+            // attack/approach effort on right now: lowest HP first (the "go for the
+            // kill" instinct -- survival of the fittest, as Chris put it), tie-broken
+            // by distance (closer is more immediately actionable). In a 2-player game
+            // this is always just [Yellow] (or [Blue]), same as the old single-target
+            // behavior; in 3-player it can hold two entries, and aiDangerScore /
+            // aiFindSafeTeleportSpace weigh ALL of them rather than just the first.
+            const aiPickPrimaryTarget = (state, myP, myKey) => {
+                const others = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                    pk !== myKey && state.players[pk] && !state.players[pk].eliminated);
+                const views = others.map(pk => ({ key: pk, view: aiOpponentView(state.players[pk]) }));
+                views.sort((a, b) => {
+                    if (a.view.hp !== b.view.hp) return a.view.hp - b.view.hp;
+                    return getDistance(myP.position, a.view.position) - getDistance(myP.position, b.view.position);
+                });
+                return views;
+            };
+
             // Which spell Blue would craft next, in priority order: attack spells
             // first, then heal (whenever it's not already at full health), then the
             // "in-between" utility spells.
@@ -5170,39 +5288,48 @@ if (travel.length > 0) {
             const DANGER_FLEE_THRESHOLD = 10;
 
             // A single weighted risk score standing in for everything that might hurt
-            // Blue right now. Nothing here is a certainty -- the mob might not even
-            // appear, Yellow's unidentified spells might not be the kind that can
-            // reach Blue, and Yellow's zombie (if any) might not be ordered to attack
-            // at all -- so each factor is weighted by proximity (closer = more likely
-            // to matter this turn) rather than treated as a guaranteed hit. Blue uses
-            // the combined score both to decide whether a threat is worth reacting to
-            // at all, and -- separately, see aiCanAffordToTank -- whether reacting
-            // means fleeing or just taking the hit.
-            const aiDangerScore = (state, blueP, yellowView, myKey = 'blue') => {
+            // myKey right now, aggregated across EVERY living opponent at once (in
+            // 3-player, that can be both of them simultaneously, not just Yellow).
+            // Nothing here is a certainty -- the mob might not even appear, an
+            // opponent's unidentified spells might not be the kind that can reach
+            // myKey, and their zombie (if any) might not be ordered to attack at all --
+            // so each factor is weighted by proximity (closer = more likely to matter
+            // this turn) rather than treated as a guaranteed hit. The AI uses the
+            // combined score both to decide whether a threat is worth reacting to at
+            // all, and -- separately, see aiCanAffordToTank -- whether reacting means
+            // fleeing or just taking the hit.
+            //
+            // `opponentViews` is the sorted array aiPickPrimaryTarget returns (each
+            // entry `{key, view}`); a bare single view is still accepted for safety.
+            const aiDangerScore = (state, blueP, opponentViews, myKey = 'blue') => {
                 let score = 0;
+                const views = Array.isArray(opponentViews) ? opponentViews : [{ key: 'yellow', view: opponentViews }];
 
-                // The angry mob, once it actually exists and is hunting Blue (or Purple).
+                // The angry mob, once it actually exists and is hunting myKey.
                 if (state.angryMob && state.angryMob.target === myKey && !state.angryMob.retreating) {
                     const d = getDistance(blueP.position, state.angryMob.position);
                     score += Math.max(0, 6 - d) * 2;
                 }
 
-                // Yellow's zombie: genuinely unknown intent. It can move up to 3 spaces
-                // and still strike the same turn, so anything within that reach counts
-                // as rising, not certain, danger.
-                const yellowZombie = (state.zombies || []).find(z => z.owner === 'yellow');
-                if (yellowZombie) {
-                    const d = getDistance(blueP.position, yellowZombie.position);
-                    if (d <= 3) score += (4 - d) * 2;
-                }
+                views.forEach(({ key: oppKey, view: oppView }) => {
+                    // That opponent's zombie: genuinely unknown intent. It can move up
+                    // to 3 spaces and still strike the same turn, so anything within
+                    // that reach counts as rising, not certain, danger.
+                    const oppZombie = (state.zombies || []).find(z => z.owner === oppKey);
+                    if (oppZombie) {
+                        const d = getDistance(blueP.position, oppZombie.position);
+                        if (d <= 3) score += (4 - d) * 2;
+                    }
 
-                // Yellow itself: any held spell is a presumed threat of unknown
-                // identity. Death's Breath (range 1) and Fiery Blast (range 3) are the
-                // only spells that can actually hurt Blue, so distance still matters.
-                if (yellowView.spellCount > 0) {
-                    const d = getDistance(blueP.position, yellowView.position);
-                    if (d <= 3) score += (4 - d) * 3;
-                }
+                    // That opponent itself: any held spell is a presumed threat of
+                    // unknown identity. Death's Breath (range 1) and Fiery Blast
+                    // (range 3) are the only spells that can actually hurt myKey, so
+                    // distance still matters.
+                    if (oppView.spellCount > 0) {
+                        const d = getDistance(blueP.position, oppView.position);
+                        if (d <= 3) score += (4 - d) * 3;
+                    }
+                });
 
                 return score;
             };
@@ -5219,13 +5346,19 @@ if (travel.length > 0) {
                 return false;
             };
 
-            const aiFindSafeTeleportSpace = (state, yellowP) => {
+            // `threatViews` is one or more opponent views (or a sorted opponentViews
+            // array) to get away from at once -- picks the space maximizing distance
+            // to the CLOSEST of them, so it's genuinely safer from whichever one
+            // actually catches up first, not just the "primary" target.
+            const aiFindSafeTeleportSpace = (state, threatViews) => {
+                const list = Array.isArray(threatViews) ? threatViews : [threatViews];
+                const positions = list.map(t => (t && t.view ? t.view.position : t && t.position)).filter(Boolean);
                 let best = null, bestDist = -1;
                 VALID_SPACES.slice().sort().forEach(s => {
                     if (isAbodeSpace(s)) return; // hiding in the abode forfeits the rest of the turn -- last resort only
-                    if (s === yellowP.position) return;
-                    const d = getDistance(s, yellowP.position);
-                    if (d > bestDist) { bestDist = d; best = s; }
+                    if (positions.includes(s)) return;
+                    const minD = positions.length ? Math.min(...positions.map(p => getDistance(s, p))) : 0;
+                    if (minD > bestDist) { bestDist = minD; best = s; }
                 });
                 return best;
             };
@@ -5300,9 +5433,15 @@ if (travel.length > 0) {
                 const reachable = getValidMoves(zombie.position, 3, { mode: 'zombie', actorKey: owner });
                 if (!reachable.length) return null;
 
-                const yellowP = aiOpponentView(state.players.yellow);
-                if (reachable.includes(yellowP.position) && !yellowP.inAbode) {
-                    return yellowP.position; // close enough to hunt -- go land the attack
+                // Every other living player is fair game to hunt -- in 3-player, prefer
+                // whichever reachable one is weakest (closest to going down).
+                const huntable = (window.ACTIVE_PLAYERS || ['yellow', 'blue'])
+                    .filter(pk => pk !== owner && state.players[pk] && !state.players[pk].eliminated)
+                    .map(pk => aiOpponentView(state.players[pk]))
+                    .filter(v => reachable.includes(v.position) && !v.inAbode)
+                    .sort((a, b) => a.hp - b.hp);
+                if (huntable.length) {
+                    return huntable[0].position; // close enough to hunt -- go land the attack
                 }
 
                 const ownerInv = state.players[owner].inventory;
@@ -5335,7 +5474,13 @@ if (travel.length > 0) {
             // grab a reachable crop, stay wary of Yellow's unknown cards and zombie,
             // commit to closing in once the attack combo is actually ready, or drift
             // toward whatever ingredient its next spell still needs ---------------------
-            const aiPickBlueMove = (state, blueP, yellowP, myKey = 'blue') => {
+            const aiPickBlueMove = (state, blueP, opponentViews, myKey = 'blue') => {
+                const views = Array.isArray(opponentViews) ? opponentViews : [{ key: 'yellow', view: opponentViews }];
+                // The primary target: whichever living opponent is weakest (closest to
+                // going down) -- see aiPickPrimaryTarget. All the existing
+                // approach/attack logic below still just aims at one target at a time;
+                // only the danger/threat side needs to weigh every living opponent.
+                const yellowP = views[0].view;
                 const reachable = getValidMoves(blueP.position, maxMoveDistance, { mode: 'player', actorKey: myKey, allowEnterOwnAbode: true });
                 if (!reachable.length) return null;
 
@@ -5371,7 +5516,7 @@ if (travel.length > 0) {
                 // aiDangerScore. Real danger doesn't automatically mean flee: Blue may
                 // choose to tank a hit it can afford (aiCanAffordToTank) and keep
                 // pressing its own plan instead.
-                const danger = aiDangerScore(state, blueP, yellowP, myKey);
+                const danger = aiDangerScore(state, blueP, views, myKey);
                 const inSeriousDanger = !blueP.inAbode && danger >= DANGER_FLEE_THRESHOLD;
                 const willingToTank = inSeriousDanger && aiCanAffordToTank(state, blueP, myKey);
 
@@ -5441,9 +5586,11 @@ if (travel.length > 0) {
                         if (state.angryMob && state.angryMob.target === myKey && !state.angryMob.retreating) {
                             threats.push(state.angryMob.position);
                         }
-                        const yellowZombie = (state.zombies || []).find(z => z.owner === 'yellow');
-                        if (yellowZombie) threats.push(yellowZombie.position);
-                        if (yellowP.spellCount > 0) threats.push(yellowP.position);
+                        views.forEach(({ key: oppKey, view: oppView }) => {
+                            const oppZombie = (state.zombies || []).find(z => z.owner === oppKey);
+                            if (oppZombie) threats.push(oppZombie.position);
+                            if (oppView.spellCount > 0) threats.push(oppView.position);
+                        });
 
                         if (threats.length) {
                             const minThreatDist = Math.min(...threats.map(t => getDistance(s, t)));
@@ -5461,35 +5608,49 @@ if (travel.length > 0) {
                 return best || pool[0];
             };
 
-            // Which held, usable-now spell Blue should cast after moving, if any.
-            const aiPickSpellToCast = (state, blueP, yellowP, myKey = 'blue') => {
+            // Which held, usable-now spell Blue (or Purple) should cast after moving,
+            // if any. `opponentViews` is the sorted array from aiPickPrimaryTarget --
+            // [0] is the primary (weakest) target, used for the combo/finishing-blow
+            // timing below, but hittability itself is checked against EVERY living
+            // opponent, since a different one might be the one actually in range.
+            const aiPickSpellToCast = (state, blueP, opponentViews, myKey = 'blue') => {
+                const views = Array.isArray(opponentViews) ? opponentViews : [{ key: 'yellow', view: opponentViews }];
+                const yellowP = views[0].view;
+
                 if ((blueP.spells || []).includes('heal') && blueP.hp < 9 && canUseSpellNow(myKey, 'heal')) {
                     return 'heal';
                 }
 
-                const dist = getDistance(blueP.position, yellowP.position);
-                const yellowHittable = !yellowP.protected && !yellowP.inAbode;
                 const mobPos = state.angryMob?.position;
                 const mobAlsoInRange = !!(mobPos && getDistance(blueP.position, mobPos) <= 1 && !state.angryMob?.retreating);
 
                 const hasDeathsBreath = (blueP.spells || []).includes('deathsBreath') && canUseSpellNow(myKey, 'deathsBreath');
                 const hasFieryBlast = (blueP.spells || []).includes('fieryBlast') && canUseSpellNow(myKey, 'fieryBlast');
 
+                // Any living opponent hittable within range -- not just the primary
+                // (weakest) one, since a different, closer opponent might be the one
+                // actually in range right now (castSpellAction resolves exactly which
+                // one(s) get hit when this fires).
+                const anyHittableWithin = (range) => views.some(({ view }) =>
+                    !view.protected && !view.inAbode && getDistance(blueP.position, view.position) <= range);
+
                 // Skip deathsBreath when the mob is ALSO in range at the same moment --
                 // that's the one case the game opens a target-choice UI for, which the
                 // AI can't answer, so it waits rather than risk casting into that UI.
-                if (hasDeathsBreath && yellowHittable && dist <= 1 && !mobAlsoInRange) {
+                if (hasDeathsBreath && anyHittableWithin(1) && !mobAlsoInRange) {
                     return 'deathsBreath';
                 }
-                if (hasFieryBlast && yellowHittable && dist <= 3) {
-                    // Holding both attack spells but not yet adjacent: the better-timed
-                    // play is usually to close the last step and land both in the same
-                    // engagement (7 damage at once) rather than opening with Fiery Blast
-                    // alone and giving Yellow a free turn to flee, heal, or protect
-                    // before Death's Breath can follow up. Only break combo discipline
-                    // when the kill is basically on the table already, or when waiting
-                    // itself would be a real gamble (danger is already running high).
-                    const dangerNow = aiDangerScore(state, blueP, yellowP, myKey);
+                if (hasFieryBlast && anyHittableWithin(3)) {
+                    // Holding both attack spells but the PRIMARY target not yet
+                    // adjacent: the better-timed play is usually to close the last step
+                    // and land both in the same engagement rather than opening with
+                    // Fiery Blast alone. Only break combo discipline when the kill is
+                    // basically on the table already, when waiting itself would be a
+                    // real gamble (danger already running high), or -- covered by the
+                    // anyHittableWithin check above -- some OTHER opponent is already
+                    // in range right now, in which case there's nothing to wait for.
+                    const dist = getDistance(blueP.position, yellowP.position);
+                    const dangerNow = aiDangerScore(state, blueP, views, myKey);
                     const oneStepFromCombo = hasDeathsBreath && dist === 2 && dangerNow < DANGER_FLEE_THRESHOLD;
                     const finishesNow = yellowP.hp <= 3;
                     if (!oneStepFromCombo || finishesNow) {
@@ -5511,10 +5672,9 @@ if (travel.length > 0) {
                 // In 3-player mode both Blue and Purple are AI-controlled (there's no
                 // human slot for either); outside it, only Blue is. Everything below is
                 // the same logic grafted from Blue onto whichever of the two is actually
-                // up -- it still only ever reacts to/targets Yellow (the human), same as
-                // Blue always has. Making Blue and Purple aware of EACH OTHER as threats
-                // (true free-for-all combat/mob/win-condition) is the next stage, not yet
-                // built.
+                // up -- and now free-for-all: `opponentViews` (see aiPickPrimaryTarget)
+                // holds EVERY living opponent, not just Yellow, sorted so [0] is
+                // whoever's weakest right now -- the "go for the kill" target.
                 const aiControlled = is3PMode ? (myKey === 'blue' || myKey === 'purple') : myKey === 'blue';
                 if (!aiControlled) return;
                 if (spinning || showSpellChart || showOccurrence || showCropPickOption || selectingTeleport ||
@@ -5523,7 +5683,10 @@ if (travel.length > 0) {
                 const aiDelay = setTimeout(() => {
                     try {
                         const me = gameState.players[myKey];
-                        const yellow = aiOpponentView(gameState.players.yellow);
+                        const yellow = aiPickPrimaryTarget(gameState, me, myKey);
+                        // Shouldn't happen during active play (the match ends once only
+                        // one player remains), but guard anyway rather than throw.
+                        if (!yellow.length) return;
 
                         // PHASE 1: a moved zombie that's now attack-ready commands its attack.
                         if (zombieAttackReady !== null && gameState.zombies && gameState.zombies[zombieAttackReady] &&
@@ -5557,7 +5720,7 @@ if (travel.length > 0) {
                                     const safe = aiFindSafeTeleportSpace(gameState, yellow);
                                     if (safe) { aiTeleportTo(safe, myKey); return; }
                                 }
-                                const approach = aiFindAttackApproachSpace(me, yellow, myKey);
+                                const approach = aiFindAttackApproachSpace(me, yellow[0].view, myKey);
                                 if (approach) { aiTeleportTo(approach, myKey); return; }
                             }
 
@@ -6942,9 +7105,11 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             >
                                 <div style={{ position: 'relative', width: '92%', height: '92%' }}>
                                     <img
-                                        src={gameOver === 'yellow' 
+                                        src={gameOver === 'yellow'
   ? (localPlayerKey === 'yellow' ? charSelected : (window._opponentCharSelected || IMAGES.yellowWizard))
-  : (localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard))
+  : gameOver === 'blue'
+  ? (localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard))
+  : IMAGES.purpleWizard
 }
                                         alt="Winner"
                                         style={{
@@ -6986,7 +7151,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                         lineHeight: '20px',
                                         textAlign: 'center'
                                     }}>
-                                        {(gameOver === 'yellow') ? 'Yellow wins!' : 'Blue wins!'} — click to play again
+                                        {gameOver ? gameOver.charAt(0).toUpperCase() + gameOver.slice(1) : ''} wins! — click to play again
                                     </div>
                                 </div>
                             </div>
@@ -7010,9 +7175,11 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             >
                                 <div style={{ position: 'relative', width: '52%', maxWidth: '740px' }}>
                                     <img
-                                       src={gameOver === 'yellow' 
+                                       src={gameOver === 'yellow'
   ? (localPlayerKey === 'yellow' ? charSelected : (window._opponentCharSelected || IMAGES.yellowWizard))
-  : (localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard))
+  : gameOver === 'blue'
+  ? (localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard))
+  : IMAGES.purpleWizard
 }
                                         alt="Winner"
                                         style={{
@@ -7045,7 +7212,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                         letterSpacing: '0.5px',
                                         textShadow: '0 2px 10px rgba(0,0,0,0.6)'
                                     }}>
-                                        {gameOver === 'yellow' ? 'Yellow' : 'Blue'} wins — click anywhere to play again
+                                        {gameOver ? gameOver.charAt(0).toUpperCase() + gameOver.slice(1) : ''} wins — click anywhere to play again
                                     </div>
                                 </div>
                             </div>
