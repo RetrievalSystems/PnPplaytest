@@ -318,6 +318,18 @@
             animation: hwFloat 1.6s ease-out infinite;
             filter: drop-shadow(0 2px 6px rgba(0,0,0,0.35));
         }
+        /* Elimination cue: a player's token floats upward and fades out once they
+           hit 0 HP, so being knocked out mid-match (last-man-standing, not the
+           final kill) is actually announced instead of them just quietly
+           stopping their turns. Plays once and holds at the end state. */
+        @keyframes hwEliminateFade {
+            0% { opacity: 1; transform: translateY(0px) scale(1); }
+            100% { opacity: 0; transform: translateY(-60px) scale(0.85); }
+        }
+        .hw-eliminated {
+            animation: hwEliminateFade 1.8s ease-in forwards;
+            pointer-events: none;
+        }
 
 
 @keyframes hwFreezeRingPulse {
@@ -2812,17 +2824,20 @@ useEffect(() => {
             const castSpellToTarget = (spellKey, target) => {
                 const newState = {...gameState};
                 const caster = newState.currentPlayer;
-                const opponent = caster === 'yellow' ? 'blue' : 'yellow';
                 const from = newState.players[caster].position;
 
+                // `target.key` is whichever specific living opponent (yellow/blue/purple)
+                // the player actually clicked the cursor on -- there is no fixed
+                // "the opponent" once there can be two of them, so every branch below
+                // must key off target.key/target.space, never a hardcoded 2-player guess.
                 if (spellKey === 'freeze') {
                     // Freeze has NO range.
-                    // Valid targets: opponent anywhere (not in abode, not protected) OR angry mob anywhere.
+                    // Valid targets: the chosen opponent (not in abode, not protected) OR the angry mob.
                     if (target.kind === 'mob' && newState.angryMob && target.space === newState.angryMob.position) {
                         newState.angryMob.frozenTurns = 1;
                         triggerFreezeCastFx(target.space);
                         try { playSfxFile('freeze', { volume: 0.6 }); } catch(e) {}
-                        
+
                         // Sync freeze effect to opponent
                         if (window.syncAction && !window._syncingState) {
                             window.syncAction('spell_effect', {
@@ -2830,17 +2845,60 @@ useEffect(() => {
                                 target: target.space
                             });
                         }
-                    } else if (target.kind === 'player' && target.key === opponent && !newState.players[opponent].inAbode && !newState.players[opponent].protected) {
-                        newState.players[opponent].frozen = true;
-                        newState.players[opponent].freezeSfxPending = true;
-                        triggerFreezeCastFx(newState.players[opponent].position);
-                        
+                    } else if (target.kind === 'player' && target.key && newState.players[target.key] &&
+                               !newState.players[target.key].inAbode && !newState.players[target.key].protected) {
+                        const oppKey = target.key;
+                        newState.players[oppKey].frozen = true;
+                        newState.players[oppKey].freezeSfxPending = true;
+                        triggerFreezeCastFx(newState.players[oppKey].position);
+
                         // Sync freeze effect to opponent
                         if (window.syncAction && !window._syncingState) {
                             window.syncAction('spell_effect', {
                                 effect: 'freeze',
-                                target: newState.players[opponent].position
+                                target: newState.players[oppKey].position
                             });
+                        }
+                    }
+                } else if (spellKey === 'deathsBreath') {
+                    // Mirrors castSpellAction's own deathsBreath case, but resolved
+                    // against whichever specific target the player picked from the
+                    // ambiguity cursor, instead of a single hardcoded opponent -- this
+                    // was previously missing entirely, so an ambiguous Death's Breath
+                    // cast (two living opponents in range, or an opponent plus a real
+                    // mob) silently consumed the spell with no effect once a target
+                    // was clicked.
+                    playSfxFile('deathsbreath', { volume: 0.85 });
+                    window.setTimeout(() => fadeOutSfx('deathsbreath', 900), 3000);
+                    triggerDeathsBreathHaze(from);
+
+                    if (target.kind === 'mob' && newState.angryMob && target.space === newState.angryMob.position && !newState.angryMob.retreating) {
+                        triggerCloud(from, target.space);
+                        triggerFx(target.space, 'mob');
+                        if (window.syncAction && !window._syncingState) {
+                            window.syncAction('spell_effect', { effect: 'deathsBreath', from: from, to: target.space });
+                        }
+                        window._mobAnimating = false;
+                        newState.angryMob = null;
+                        try { playSfxFile('crowdscream', { volume: 0.35 }); } catch(e) {}
+                        if (window.playAngryMobBurst) { window.playAngryMobBurst(1500, 0, 0.35); }
+                        newState.villagerMood = 1;
+                        if (window.syncAction && !window._syncingState) {
+                            window.syncAction('mob_abate', { reason: 'deathsBreath' });
+                        }
+                    } else if (target.kind === 'player' && target.key && newState.players[target.key] &&
+                               !newState.players[target.key].protected && !newState.players[target.key].inAbode) {
+                        const oppKey = target.key;
+                        const oppPos = newState.players[oppKey].position;
+                        newState.players[oppKey].hp -= 4;
+                        triggerCloud(from, oppPos);
+                        triggerFx(oppPos, 'spell');
+                        if (window.syncAction && !window._syncingState) {
+                            window.syncAction('spell_effect', { effect: 'deathsBreath', from: from, to: oppPos });
+                        }
+                        if (newState.players[oppKey].hp <= 0) {
+                            const winner = markEliminatedCheckWinner(newState, oppKey);
+                            if (winner) setGameOver(winner);
                         }
                     }
                 }
@@ -2848,7 +2906,7 @@ useEffect(() => {
                 newState.players[caster].spells = (newState.players[caster].spells || []).filter(s => s !== spellKey);
                 setGameState(newState);
                 setPendingSpellTarget(null);
-                
+
                 // Sync spell list after using a spell
                 setTimeout(() => {
                     try { syncGameState(); } catch(e) { console.error('Cast sync error:', e); }
@@ -2892,14 +2950,18 @@ const castSpellAction = (spellKey) => {
                             const oppPos = newState.players[oppKey].position;
                             if (inRange(from, oppPos, 1) && !newState.players[oppKey].inAbode) t.push({ kind: 'player', key: oppKey, space: oppPos });
                         });
-                        if (inRange(from, mobPos, 1) && newState.angryMob) t.push({ kind: 'mob', space: mobPos });
+                        // A retreating/vanishing mob can't actually be abated here (see the
+                        // deathsBreath case) -- don't offer it as a target or it can silently
+                        // eat the cast (and the spell card) with no real effect.
+                        if (inRange(from, mobPos, 1) && newState.angryMob && !newState.angryMob.retreating) t.push({ kind: 'mob', space: mobPos });
                     }
                     if (spellKey === 'fieryBlast') {
                         livingOpponents.forEach(oppKey => {
                             const oppPos = newState.players[oppKey].position;
                             if (inRange(from, oppPos, 3) && !newState.players[oppKey].inAbode) t.push({ kind: 'player', key: oppKey, space: oppPos });
                         });
-                        if (inRange(from, mobPos, 3) && newState.angryMob) t.push({ kind: 'mob', space: mobPos });
+                        // Same agreement with the fieryBlast case's own retreating check.
+                        if (inRange(from, mobPos, 3) && newState.angryMob && !newState.angryMob.retreating) t.push({ kind: 'mob', space: mobPos });
                     }
                     return t;
                 };
@@ -3368,7 +3430,11 @@ switch(spellKey) {
                         getDistance(p.position, gameState.players[opp].position) <= 1 &&
                         !gameState.players[opp].protected && !gameState.players[opp].inAbode);
                     const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
-                    const mobOk = gameState.angryMob && (mobDist <= 1);
+                    // A retreating/vanishing mob can't actually be abated by Death's Breath
+                    // (see the deathsBreath case below) -- this must agree with that, or the
+                    // card lights up (and lets the player "cast" against a mob that's already
+                    // leaving) with no real target, which silently fizzles.
+                    const mobOk = gameState.angryMob && !gameState.angryMob.retreating && (mobDist <= 1);
                     const result = oppOk || mobOk;
                     return result;
                 }
@@ -3380,7 +3446,8 @@ switch(spellKey) {
                         getDistance(p.position, gameState.players[opp].position) <= 3 &&
                         !gameState.players[opp].protected && !gameState.players[opp].inAbode);
                     const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
-                    const mobOk = !!(gameState.angryMob && (mobDist <= 3));
+                    // Same agreement with the fieryBlast case's own retreating check as above.
+                    const mobOk = !!(gameState.angryMob && !gameState.angryMob.retreating && (mobDist <= 3));
                     const result = oppOk || mobOk;
                     return result;
                 }
@@ -3750,6 +3817,18 @@ setPickRemaining(count);
                     }
                 }
 
+                // If this move queued up more maxed-out crops (a long Vitality dash
+                // can cross several), move straight to the next one instead of closing
+                // the modal -- cycle through them one at a time until every crop this
+                // move passed over has been decided.
+                const queue = (opt && opt.queue) || [];
+                if (queue.length > 0) {
+                    const [next, ...rest] = queue;
+                    setGameState(ns);
+                    setShowCropPickOption({ ...next, queue: rest, from: opt.from, owner: opt.owner });
+                    return;
+                }
+
                 ns.awaitingCropPickDecision = false;
                 setShowCropPickOption(null);
 
@@ -3811,6 +3890,21 @@ setPickRemaining(count);
                 // Player must click their portrait to end turn
                 setGameState(ns);
             };
+
+            // AI players (Blue, or Purple in 3-player) never see the Pick/Leave modal
+            // -- the buttons only render for localPlayerKey, so without this an AI
+            // landing on a maxed-out crop would just stall with awaitingCropPickDecision
+            // stuck true. Weighing pick-vs-leave is also more confusing than useful for
+            // an AI anyway, so whenever the decision is pending for an AI-controlled
+            // current player, always resolve it to "pick" -- this also walks through a
+            // whole queue of several maxed crops one at a time, since each call here
+            // re-raises the next queued item until none remain.
+            useEffect(() => {
+                if (!gameState || !showCropPickOption) return;
+                if (!aiEnabled || gameState.currentPlayer === localPlayerKey) return;
+                const t = window.setTimeout(() => { try { handleCropPickDecision(true); } catch (e) {} }, 450);
+                return () => window.clearTimeout(t);
+            }, [gameState, showCropPickOption, aiEnabled, localPlayerKey]);
 
             const endTurnByPortrait = () => {
                 if (!gameState || gameOver) return;
@@ -4101,6 +4195,16 @@ if (gameState.currentPlayer && gameState.currentPlayer !== myPlayer) return;
                         castSpellToTarget(pendingSpellTarget.spellKey, hit);
                         return;
                     }
+                    // Clicked somewhere that isn't one of the highlighted targets --
+                    // treat it as cancelling the target picker instead of leaving it
+                    // stuck open. Without this, clicking away (or just trying to move)
+                    // left pendingSpellTarget set forever: the spell stayed un-consumed
+                    // (still shown in the caster's deck) and the target cursor kept
+                    // rendering over its now-stale space on every later turn, which is
+                    // exactly the "didn't trigger, then stuck highlighted" glitch.
+                    setPendingSpellTarget(null);
+                    setHoverSpellTargetSpace(null);
+                    return;
                 }
 
                 
@@ -4482,8 +4586,11 @@ if (selectingTeleport) {
                     }
 
                     const path = getPathBetween(fromPos, travelDest, { mode: 'player', actorKey: player, allowEnterOwnAbode: true });
-// If we hit a crop that is full, pause the turn and ask ONCE (prevents soft-locks).
-                    let firstFull = null;
+// If we hit a crop that is full, pause the turn and ask about it -- a long
+// move (Vitality) can cross several maxed-out crops at once, so queue every
+// one of them instead of only ever asking about the first and silently
+// skipping the rest.
+                    let fullCrops = [];
                     let pickedCount = 0;
 
                     for (let idx = 0; idx < path.length; idx++) {
@@ -4495,9 +4602,9 @@ if (selectingTeleport) {
                                 newState.players[player].inventory[crop] = count + 1;
                                 newState.crops[space].collected = true;
                                 pickedCount++;
-                            } else if (!firstFull) {
-                                firstFull = { space, crop };
-                                // Do not mark collected; decision will be made in the modal.
+                            } else {
+                                fullCrops.push({ space, crop });
+                                // Do not mark collected; decision will be made in the modal(s).
                             }
                         }
                     }
@@ -4545,13 +4652,28 @@ if (selectingTeleport) {
 
 setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your portrait to end turn`, 1600);
 
-                    if (firstFull) {
-                        // Freeze auto-advance until the player chooses Pick/Leave.
+                    if (fullCrops.length > 0) {
+                        // AI movers (Blue/Purple when AI-controlled) never see this modal --
+                        // weighing pick-vs-leave is more confusing than useful for them, so
+                        // they always pick every maxed-out crop along the way and move on.
+                        const isAiMover = aiEnabled && player !== localPlayerKey;
+                        if (isAiMover) {
+                            fullCrops.forEach(({ space }) => { newState.crops[space].collected = true; });
+                            setGameState(newState);
+                            setSelectedSpace(null);
+                            setValidMoves([]);
+                            return;
+                        }
+
+                        // Freeze auto-advance until the player chooses Pick/Leave for each
+                        // one, moving the prompt to sit over whichever crop is currently in
+                        // question (see the queue field consumed by handleCropPickDecision).
                         newState.awaitingCropPickDecision = true;
                         setGameState(newState);
                         setSelectedSpace(null);
                         setValidMoves([]);
-                        setShowCropPickOption(firstFull);
+                        const [firstFull, ...restFull] = fullCrops;
+                        setShowCropPickOption({ ...firstFull, queue: restFull });
                         return;
                     }
                 }
@@ -4731,10 +4853,24 @@ setTempMessage(`${(player === 'yellow') ? 'Yellow' : 'Blue'} — click your port
                 if (!state.players[deadKey] || state.players[deadKey].eliminated) return null;
                 state.players[deadKey] = { ...state.players[deadKey], eliminated: true, hp: 0 };
                 const alive = aliveTurnOrder(state);
-                return alive.length <= 1 ? (alive[0] || null) : null;
+                const winnerKey = alive.length <= 1 ? (alive[0] || null) : null;
+                // If the match isn't over yet (3-player: one down, one still to go),
+                // make the elimination unmistakable -- otherwise a kill in a 3-player
+                // game looks like nothing happened at all (HP just sits at 0 with no
+                // acknowledgement, since the old "any kill ends it" message doesn't fire).
+                if (!winnerKey) {
+                    const deadName = deadKey.charAt(0).toUpperCase() + deadKey.slice(1);
+                    try { setTempMessage(`${deadName} has been defeated! The battle continues...`, 2800); } catch (e) {}
+                }
+                return winnerKey;
             };
 
             const endTurnFromSnapshot = (stateSnapshot) => {
+                // Safety net: a target picker (Freeze/Death's Breath ambiguity) should
+                // never survive past the turn it was opened on, in case it was left
+                // unresolved (see the click-handler cancel logic above) and the turn
+                // ended some other way (e.g. the End Turn button) without a board click.
+                try { setPendingSpellTarget(null); setHoverSpellTargetSpace(null); } catch (e) {}
                 const newState = {...stateSnapshot};
                 const player = newState.currentPlayer;
                 const opponent = player === 'yellow' ? 'blue' : 'yellow';
@@ -6465,9 +6601,9 @@ return (
                                             )}
 
                                             {yellow && (
-                                                <div className="absolute" style={{ 
-                                                    width: '67px', 
-                                                    height: '67px', 
+                                                <div className={`absolute${gameState.players.yellow.eliminated ? ' hw-eliminated' : ''}`} style={{
+                                                    width: '67px',
+                                                    height: '67px',
                                                     pointerEvents: 'none',
                                                     transform: (yellow && (blue || purple)) ? 'translateX(-18px)' : 'none'  // Move left when sharing a space with anyone
                                                 }}>
@@ -6502,9 +6638,9 @@ return (
                                                 </div>
                                             )}
                                             {blue && (
-                                                <div className="absolute" style={{ 
-                                                    width: '67px', 
-                                                    height: '67px', 
+                                                <div className={`absolute${gameState.players.blue.eliminated ? ' hw-eliminated' : ''}`} style={{
+                                                    width: '67px',
+                                                    height: '67px',
                                                     pointerEvents: 'none',
                                                     transform: (blue && yellow) ? 'translateX(18px)' : (blue && purple) ? 'translateX(-18px)' : 'none'  // Move right when sharing a space with Yellow, left when sharing only with Purple
                                                 }}>
@@ -6539,7 +6675,7 @@ return (
                                                 </div>
                                             )}
                                             {purple && (
-                                                <div className="absolute" style={{
+                                                <div className={`absolute${gameState.players.purple.eliminated ? ' hw-eliminated' : ''}`} style={{
                                                     width: '67px',
                                                     height: '67px',
                                                     pointerEvents: 'none',
@@ -7300,13 +7436,13 @@ const renderGrid = (playerKey, spells, styleBase) => {
                         {showCropPickOption && gameState.currentPlayer === localPlayerKey && (
                           <span style={{ marginLeft: '12px', display: 'inline-flex', gap: '10px', alignItems: 'center' }}>
                             <button
-                              onClick={(e) => { e.stopPropagation(); handleCropPickDecision(true); try { playSfxFile('lateblight', { volume: 0.7 }); } catch(e2){} window._blightBookFlash = Date.now(); if (window.setGameState) window.setGameState(prev => ({...prev, awaitingCropPickDecision: false, _forceRender: Date.now()})); if (window.setShowCropPickOption) window.setShowCropPickOption(null); }}
+                              onClick={(e) => { e.stopPropagation(); handleCropPickDecision(true); try { playSfxFile('lateblight', { volume: 0.7 }); } catch(e2){} window._blightBookFlash = Date.now(); }}
                               style={{ padding: '6px 12px', borderRadius: '10px', background: 'rgba(34,197,94,0.9)', color: '#fff', fontWeight: 700 }}
                             >
                               Pick it
                             </button>
                             <button
-                              onClick={(e) => { e.stopPropagation(); handleCropPickDecision(false); if (window.setGameState) window.setGameState(prev => ({...prev, awaitingCropPickDecision: false})); if (window.setShowCropPickOption) window.setShowCropPickOption(null); }}
+                              onClick={(e) => { e.stopPropagation(); handleCropPickDecision(false); }}
                               style={{ padding: '6px 12px', borderRadius: '10px', background: 'rgba(100,116,139,0.9)', color: '#fff', fontWeight: 700 }}
                             >
                               Leave it
