@@ -6275,7 +6275,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-7px, 60px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -7315,6 +7315,10 @@ const renderGrid = (playerKey, spells, styleBase) => {
                     // anchor corner matches whichever side of the screen this rack sits on,
                     // so it grows inward toward the board instead of off the screen edge.
                     const anchorSide = (styleBase.left !== undefined) ? 'left' : 'right';
+                    // Optional fine-nudge in real on-screen pixels (applied AFTER the 3x
+                    // scale, as the outer transform, so e.g. {x:10,y:25} always means
+                    // exactly 10px right / 25px down on screen, not 10/25 pre-scale).
+                    const nudge = styleBase.nudge || { x: 0, y: 0 };
                     
                     return (
                     <div style={{
@@ -7325,7 +7329,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                         gridAutoRows: 'auto',
                         alignItems: 'start',
                         gap: '1px',
-                        transform: 'scale(3)',
+                        transform: `translate(${nudge.x}px, ${nudge.y}px) scale(3)`,
                         transformOrigin: anchorSide === 'left' ? 'top left' : 'top right',
                         // Spell cards must be clickable. Only disable interaction while the spell chart modal is open.
                         pointerEvents: showSpellChart ? 'none' : 'auto',
@@ -7348,7 +7352,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                         width: '100%',
                                         padding: 0,
                                         border: enabled ? '2px solid rgba(255,255,255,0.25)' : '2px solid rgba(0,0,0,0)',
-                                        borderRadius: '6px',
+                                        borderRadius: '0px', // Chris: keep these rectangular -- the card art already has its own shape
                                         background: 'transparent',
                                         cursor: enabled ? 'pointer' : 'default',
                                         opacity: 1,
@@ -7362,7 +7366,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                         aspectRatio: '2 / 3',
                                         height: 'auto',
                                         position: 'relative',
-                                        borderRadius: '6px',
+                                        borderRadius: '0px', // Chris: keep these rectangular -- the card art already has its own shape
                                         overflow: 'hidden',
                                         // Opponent cards: always show green glow. Own cards: only when enabled
                                         boxShadow: (isOpponent || enabled) ? '0 0 10px rgba(100,255,140,0.18)' : 'none'
@@ -7391,6 +7395,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
+                            nudge: is4PMode ? { x: 10, y: 25 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7730,7 +7735,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             style={{
                                 position: 'absolute',
                                 left: 'calc(3.5% - 65px)',
-                                top: 'calc(8% - 5px)',
+                                top: is4PMode ? 'calc(8% - 5px + 150px)' : 'calc(8% - 5px)',
                                 width: '12.075%',
                                 height: 'auto',
                                 aspectRatio: '1',
