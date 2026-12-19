@@ -6275,7 +6275,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6325,7 +6325,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -7309,6 +7309,12 @@ return (
 const renderGrid = (playerKey, spells, styleBase) => {
                     // Check if these are opponent's cards
                     const isOpponent = (playerKey !== localPlayerKey);
+                    // Crafted spell cards render ~3x their base size (Chris's request) --
+                    // scaled with a CSS transform rather than a bigger width, so the grid's
+                    // positioning math (left/right %, resolveHudStyle) stays untouched. The
+                    // anchor corner matches whichever side of the screen this rack sits on,
+                    // so it grows inward toward the board instead of off the screen edge.
+                    const anchorSide = (styleBase.left !== undefined) ? 'left' : 'right';
                     
                     return (
                     <div style={{
@@ -7319,6 +7325,8 @@ const renderGrid = (playerKey, spells, styleBase) => {
                         gridAutoRows: 'auto',
                         alignItems: 'start',
                         gap: '1px',
+                        transform: 'scale(3)',
+                        transformOrigin: anchorSide === 'left' ? 'top left' : 'top right',
                         // Spell cards must be clickable. Only disable interaction while the spell chart modal is open.
                         pointerEvents: showSpellChart ? 'none' : 'auto',
                         opacity: showSpellChart ? 0.55 : 1,
@@ -7376,11 +7384,12 @@ const renderGrid = (playerKey, spells, styleBase) => {
 
                 return (
                     <>
-                        {/* Left player bay -- quarter-sized in 4-player mode so Teal's rack fits underneath (HUD4P.jpg) */}
+                        {/* Left player bay -- in 4-player mode this moves DOWN to the lower-left
+                            slot (swapped with Teal's, per Chris) and shrinks to quarter size */}
                         {renderGrid('yellow', yellowSpells, {
                             position: 'absolute',
                             left: '0.3%',
-                            top: '41%',
+                            top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
                             zIndex: 3000
                         })}
@@ -7404,13 +7413,13 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             zIndex: 3000
                         })}
 
-                        {/* Teal's rack -- directly under Yellow's, same quarter size. Position is a
-                            starting guess (mirrors Purple's under Blue's); expect to nudge once
-                            HUD4P.jpg is live. */}
+                        {/* Teal's rack -- now in the upper-left slot (swapped with Yellow's,
+                            per Chris), quarter size. Position is a starting guess; expect to
+                            nudge once HUD4P.jpg is live. */}
                         {is4PMode && gameState.players.teal && renderGrid('teal', tealSpells, {
                             position: 'absolute',
                             left: '0.3%',
-                            top: '52%',
+                            top: '41%',
                             width: '5%',
                             zIndex: 3000
                         })}
