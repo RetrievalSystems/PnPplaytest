@@ -4925,6 +4925,36 @@ setTempMessage(`${player.charAt(0).toUpperCase() + player.slice(1)} — click yo
             const markEliminatedCheckWinner = (state, deadKey) => {
                 if (!state.players[deadKey] || state.players[deadKey].eliminated) return null;
                 state.players[deadKey] = { ...state.players[deadKey], eliminated: true, hp: 0 };
+
+                // A dead wizard's zombie has nobody left to command -- it dies with
+                // them, regardless of which kill site this came from (spell, zombie
+                // attack, or the mob itself).
+                const deadZombieIdx = (state.zombies || []).findIndex(z => z.owner === deadKey);
+                if (deadZombieIdx !== -1) {
+                    state.zombies = state.zombies.slice();
+                    state.zombies.splice(deadZombieIdx, 1);
+                    try {
+                        if (window.syncAction && !window._syncingState) {
+                            window.syncAction('zombie_state', { zombies: state.zombies, player: deadKey });
+                        }
+                    } catch (e) {}
+                }
+
+                // If the angry mob was hunting the player who just died, it has
+                // nobody left to chase -- abate it immediately. Skip if it's already
+                // mid-retreat: that means this same mob just landed the killing blow,
+                // and that codepath already handles its own retreat/removal.
+                if (state.angryMob && state.angryMob.target === deadKey && !state.angryMob.retreating) {
+                    state.angryMob = null;
+                    state.villagerMood = 1;
+                    try {
+                        if (window.syncAction && !window._syncingState) {
+                            window.syncAction('mob_abate', { reason: 'targetEliminated' });
+                        }
+                    } catch (e) {}
+                    try { window.setTimeout(() => setTempMessage('Mob has abated.', 2000), 520); } catch (e) {}
+                }
+
                 const alive = aliveTurnOrder(state);
                 const winnerKey = alive.length <= 1 ? (alive[0] || null) : null;
                 // If the match isn't over yet (3-player: one down, one still to go),
@@ -7747,27 +7777,9 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             }}
                             draggable="false"
                         />
-                        <img
-                            src={localPlayerKey === 'blue' ? charSelected : (window._opponentCharSelected || IMAGES.blueWizard)}
-                            alt="Blue wizard portrait"
-                            style={{
-                                position: 'absolute',
-                                right: 'calc(3.5% - 65px)',
-                                top: 'calc(8% - 10px)',
-                                width: '12.075%',
-                                height: 'auto',
-                                aspectRatio: '1',
-                                objectFit: 'contain',
-                                objectPosition: 'center top',
-                                filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
-                                pointerEvents: 'none',
-                                zIndex: 5999
-                            }}
-                            draggable="false"
-                        />
-                        {/* Purple's (and in 4-player, Teal's) portrait is baked directly
-                            into HUD3P.jpg / HUD4P.jpg -- no floating portrait image needed
-                            here, unlike Yellow/Blue. */}
+                        {/* Blue's portrait (like Purple's and, in 4-player, Teal's) is
+                            baked directly into the background HUD art -- no floating
+                            portrait image needed here, unlike Yellow's. */}
 
                         {/* Chat UI - Yellow Player */}
                         <div style={{
