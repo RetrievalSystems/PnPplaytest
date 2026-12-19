@@ -6318,7 +6318,7 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(10px, -70px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6336,7 +6336,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(10px, 100px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -6355,7 +6355,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-10px, -70px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -7773,7 +7773,8 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 objectPosition: 'center top',
                                 filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
                                 pointerEvents: 'none',
-                                zIndex: 5999
+                                zIndex: 5999,
+                                transform: is4PMode ? 'translate(-4px, 70px)' : 'none'
                             }}
                             draggable="false"
                         />
@@ -8021,57 +8022,11 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             ))}
                         </div>
                         
-                        {/* Spell Chart Book Buttons - clickable book images under each portrait */}
+                        {/* Spell chart is opened with the spacebar (see the keydown handler) --
+                            the old clickable spell-book icons under each portrait were removed
+                            per Chris, since that shortcut already covers it. */}
                         {!showSpellChart && !gameOver && (
                             <>
-                                {/* Yellow player's spell book */}
-                                <div style={{ position: 'absolute', left: 'calc(3.4% - 50px)', top: 'calc(22% + 32px)', width: '8.8%', maxWidth: '132px', zIndex: 9000 }}>
-                                {/* Late Blight cloud poof on yellow book (fires when blue casts blight) */}
-                                {(() => { const flash = window._blightBookFlash && localPlayer === 'blue' && (Date.now() - window._blightBookFlash < 700); return flash ? (
-                                    <div className="hw-cloud" style={{ position: 'absolute', left: '15%', top: '5%', '--dx': '0px', '--dy': '-100px', '--s0': '0.7', '--s1': '1.1', zIndex: 9001, pointerEvents: 'none' }} />
-                                ) : null; })()}
-                                <img
-                                    src="./images/spell-book.png"
-                                    alt="Open Spell Chart"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        const gs = latestStateRef.current;
-                                        const curr = gs?.players?.[gs?.currentPlayer];
-                                        const canCraft = !!(curr && curr.inAbode && curr.craftAvailable);
-                                        
-                                        setSpellChartMode('view');
-                                        setPickRemaining(0);
-                                        setChartTargetPlayer(null);
-                                        setShowSpellChart(true);
-                                        setCraftingFromChart(canCraft);
-                                        if (canCraft) playSfxFile('crafting', { volume: 0.55, loop: true });
-                                    }}
-                                    style={{
-                                        position: 'relative',
-                                        width: '100%',
-                                        cursor: 'pointer',
-                                        filter: (() => { const flash = window._blightBookFlash && localPlayer === 'blue' && (Date.now() - window._blightBookFlash < 700); return flash ? 'drop-shadow(0 6px 16px rgba(250, 204, 21, 0.9)) drop-shadow(0 0 24px rgba(250, 204, 21, 0.7))' : 'drop-shadow(0 4px 8px rgba(0,0,0,0.6))'; })(),
-                                        transition: 'filter 0.15s ease, transform 0.2s ease',
-                                        pointerEvents: 'auto'
-                                    }}
-                                    onMouseEnter={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1.08)';
-                                        e.currentTarget.style.filter = 'drop-shadow(0 6px 16px rgba(250, 204, 21, 0.8))';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1)';
-                                        e.currentTarget.style.filter = 'drop-shadow(0 4px 8px rgba(0,0,0,0.6))';
-                                    }}
-                                    onTouchStart={(e) => {
-                                        e.currentTarget.style.transform = 'scale(0.95)';
-                                    }}
-                                    onTouchEnd={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1)';
-                                    }}
-                                    draggable="false"
-                                />
-                                </div>
-                                
                                 {/* Yellow player's music toggle - to the right of message system */}
                                 {localPlayer === 'yellow' && (
                                 <div
@@ -8181,54 +8136,6 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                     </div>
                                 </div>
                                 )}
-                                
-                                {/* Blue player's spell book */}
-                                <div style={{ position: 'absolute', right: 'calc(3.4% - 45px)', top: 'calc(22% + 32px)', width: '8.8%', maxWidth: '132px', zIndex: 9000 }}>
-                                {/* Late Blight cloud poof on blue book (fires when yellow casts blight) */}
-                                {(() => { const flash = window._blightBookFlash && localPlayer === 'yellow' && (Date.now() - window._blightBookFlash < 700); return flash ? (
-                                    <div className="hw-cloud" style={{ position: 'absolute', left: '15%', top: '5%', '--dx': '0px', '--dy': '-100px', '--s0': '0.7', '--s1': '1.1', zIndex: 9001, pointerEvents: 'none' }} />
-                                ) : null; })()}
-                                <img
-                                    src="./images/spell-book.png"
-                                    alt="Open Spell Chart"
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        const gs = latestStateRef.current;
-                                        const curr = gs?.players?.[gs?.currentPlayer];
-                                        const canCraft = !!(curr && curr.inAbode && curr.craftAvailable);
-                                        
-                                        setSpellChartMode('view');
-                                        setPickRemaining(0);
-                                        setChartTargetPlayer(null);
-                                        setShowSpellChart(true);
-                                        setCraftingFromChart(canCraft);
-                                        if (canCraft) playSfxFile('crafting', { volume: 0.55, loop: true });
-                                    }}
-                                    style={{
-                                        position: 'relative',
-                                        width: '100%',
-                                        cursor: 'pointer',
-                                        filter: (() => { const flash = window._blightBookFlash && localPlayer === 'yellow' && (Date.now() - window._blightBookFlash < 700); return flash ? 'drop-shadow(0 6px 16px rgba(96, 165, 250, 0.9)) drop-shadow(0 0 24px rgba(96, 165, 250, 0.7))' : 'drop-shadow(0 4px 8px rgba(0,0,0,0.6))'; })(),
-                                        transition: 'filter 0.15s ease, transform 0.2s ease',
-                                        pointerEvents: 'auto'
-                                    }}
-                                    onMouseEnter={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1.08)';
-                                        e.currentTarget.style.filter = 'drop-shadow(0 6px 16px rgba(96, 165, 250, 0.8))';
-                                    }}
-                                    onMouseLeave={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1)';
-                                        e.currentTarget.style.filter = 'drop-shadow(0 4px 8px rgba(0,0,0,0.6))';
-                                    }}
-                                    onTouchStart={(e) => {
-                                        e.currentTarget.style.transform = 'scale(0.95)';
-                                    }}
-                                    onTouchEnd={(e) => {
-                                        e.currentTarget.style.transform = 'scale(1)';
-                                    }}
-                                    draggable="false"
-                                />
-                                </div>
                                 
                                 {/* Blue player's music toggle - to the left of message system */}
                                 {localPlayer === 'blue' && (
