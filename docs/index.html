@@ -6305,7 +6305,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-7px, 60px)' : 'none'}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-17px, 94px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6318,7 +6318,7 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(10px, -70px)' : 'none'}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(20px, -70px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6336,7 +6336,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(10px, 100px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(20px, 130px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -6355,7 +6355,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-10px, -70px)'}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-20px, -70px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -7743,8 +7743,16 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             }}
                             style={{
                                 position: 'absolute',
-                                left: gameState.currentPlayer === 'yellow' ? 'calc(3.4% - 50px)' : 'calc(83.1% + 100px)',
-                                top: 'calc(4.2% + 30px)',
+                                // Yellow's portrait (and so its click-to-end-turn hotspot) sits in
+                                // a different spot in 4-player mode -- see the floating portrait's
+                                // own left/top + transform above. These two left/top values are
+                                // that same base position plus that same transform's offset,
+                                // pre-combined (a hotspot needs an actual position here, not a
+                                // CSS transform layered on top, to land in the right place).
+                                left: gameState.currentPlayer === 'yellow'
+                                    ? (is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)')
+                                    : 'calc(83.1% + 100px)',
+                                top: (gameState.currentPlayer === 'yellow' && is4PMode) ? 'calc(8% - 5px + 300px)' : 'calc(4.2% + 30px)',
                                 width: '9.6%',
                                 height: '17.8%',
                                 borderRadius: '18px',
@@ -7774,7 +7782,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
                                 pointerEvents: 'none',
                                 zIndex: 5999,
-                                transform: is4PMode ? 'translate(-4px, 70px)' : 'none'
+                                transform: is4PMode ? 'translate(-4px, 150px)' : 'none'
                             }}
                             draggable="false"
                         />
