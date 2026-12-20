@@ -4527,11 +4527,28 @@ if (selectingTeleport) {
                             // remove zombie after successful attack
                             newState.zombies.splice(zombieIdx, 1);
                             setZombieAttackReady(null);
+                            // A zombie can be standing (and striking) nowhere near its own
+                            // owner's wizard -- without a message naming the attacker, a hit
+                            // like this reads as coming from nowhere. (Unlike almost every
+                            // other damage source in the game, this branch had no toast at all.)
+                            const zOwnerName = zombie.owner.charAt(0).toUpperCase() + zombie.owner.slice(1);
+                            const zTargetName = targetKey.charAt(0).toUpperCase() + targetKey.slice(1);
+                            setTempMessage(`${zOwnerName}'s zombie attacks ${zTargetName} for 3 damage!`, 2500);
                             if (newState.players[targetKey].hp <= 0) {
                                 const winner = markEliminatedCheckWinner(newState, targetKey);
                                 if (winner) declareWinner(winner, newState);
                             }
                         }
+                    } else {
+                        // Nothing left to hit: the mob it was standing on already retreated
+                        // (or was never there to begin with), and no living opponent is on
+                        // this square either. Without this, zombieAttackReady never gets
+                        // cleared here, so the very next AI tick sees the same "attack-ready"
+                        // zombie and tries the exact same no-op commandAttack again --
+                        // forever. That's the frozen-game bug: the whole match got stuck
+                        // silently re-syncing identical state once Purple's zombie ended up
+                        // attack-ready against a mob that had already started retreating.
+                        setZombieAttackReady(null);
                     }
                     setGameState(newState);
                     
@@ -5961,10 +5978,21 @@ if (travel.length > 0) {
                 const aiDelay = setTimeout(() => {
                     try {
                         const me = gameState.players[myKey];
-                        const yellow = aiPickPrimaryTarget(gameState, me, myKey);
-                        // Shouldn't happen during active play (the match ends once only
-                        // one player remains), but guard anyway rather than throw.
-                        if (!yellow.length) return;
+                        const realOpponentViews = aiPickPrimaryTarget(gameState, me, myKey);
+                        // Every other living player is gone -- this now genuinely happens:
+                        // a win can be HELD (see declareWinner/pendingWinner) while the angry
+                        // mob is still hunting the would-be winner, so myKey can be the very
+                        // last player standing and still need to take turns (flee the mob,
+                        // or just end the turn) until the mob catches it or abates. Stand in
+                        // a harmless, untargetable dummy opponent (same square as myKey, so
+                        // every distance check resolves to 0, and inAbode+protected so it's
+                        // never treated as hittable or threatening) rather than bailing out
+                        // entirely -- bailing here used to freeze the whole match, since nothing
+                        // after this point ever ran, including the mob's own turn-end movement.
+                        const yellow = realOpponentViews.length ? realOpponentViews : [{
+                            key: null,
+                            view: { hp: 999, position: me.position, protected: true, inAbode: true, spellCount: 0 }
+                        }];
 
                         // PHASE 1: a moved zombie that's now attack-ready commands its attack.
                         if (zombieAttackReady !== null && gameState.zombies && gameState.zombies[zombieAttackReady] &&
