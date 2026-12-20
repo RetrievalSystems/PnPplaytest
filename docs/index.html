@@ -4406,6 +4406,32 @@ if (selectingTeleport) {
                         moveZombie(zombieIdx, space, { commandAttack: true });
                         return;
                     }
+                    // A zombie can also end up standing on a living opponent or the mob
+                    // without having moved there itself this turn -- the opponent (or the
+                    // mob) can just as easily walk onto a stationary zombie's square. That
+                    // never sets zombieAttackReady, since moveZombie only arms it on the
+                    // zombie's OWN move landing on a target, and this zombie hasn't moved
+                    // yet. Without this check, clicking it fell straight into "select for
+                    // movement" below, and since a 0-space move isn't a valid destination,
+                    // there was no way to command an attack at all: Chris's "yellow zombie
+                    // was unable to attack purple" report -- purple had walked onto
+                    // yellow's parked zombie's square the turn before. Mirrors the same
+                    // two-click (select, then click again to confirm) flow already used
+                    // below for a zombie that's coincident with the mob.
+                    if (!zombieHasMoved && zombieIsOnLiveTarget(gameState, gameState.zombies[zombieIdx])) {
+                        if (selectedZombie === zombieIdx) {
+                            console.log('⚔️ Zombie already standing on a target -- commanding attack in place!');
+                            moveZombie(zombieIdx, space, { commandAttack: true });
+                            setSelectedZombie(null);
+                            setZombieValidMoves([]);
+                            return;
+                        }
+                        console.log('🎯 Selecting zombie standing on a target -- click again to attack');
+                        setSelectedZombie(zombieIdx);
+                        setZombieValidMoves(getValidMoves(space, 3, { mode: 'zombie', actorKey: gameState.currentPlayer }));
+                        setTempMessage('Zombie is on a target -- move it, or click it again to attack.', 2400);
+                        return;
+                    }
                     // Otherwise select it for movement (once per turn)
                     if (!zombieHasMoved) {
                         console.log('🎯 Selecting zombie for movement');
@@ -4445,6 +4471,23 @@ if (selectingTeleport) {
                }
             };
             
+            // Is this zombie, at its CURRENT position, standing on a living opponent
+            // (out of their abode) or the angry mob (and it hasn't already started
+            // retreating)? Used to catch the case where the opponent or mob walked
+            // onto a stationary zombie's square -- moveZombie's own "landed on
+            // opponent" check only fires on the zombie's OWN move, so that never
+            // happens here, and a zombie can't "move" 0 spaces onto a square it's
+            // already standing on to re-trigger it.
+            const zombieIsOnLiveTarget = (state, zombie) => {
+                if (!zombie) return false;
+                const mobPos = state.angryMob?.position || null;
+                if (mobPos && zombie.position === mobPos && !state.angryMob?.retreating) return true;
+                const livingOpponents = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                    pk !== zombie.owner && state.players[pk] && !state.players[pk].eliminated);
+                return livingOpponents.some(pk =>
+                    zombie.position === state.players[pk].position && !state.players[pk].inAbode);
+            };
+
             const moveZombie = (zombieIdx, dest, opts = {}) => {
                 const newState = {...gameState};
                 const zombie = newState.zombies[zombieIdx];
@@ -5994,12 +6037,21 @@ if (travel.length > 0) {
                             view: { hp: 999, position: me.position, protected: true, inAbode: true, spellCount: 0 }
                         }];
 
-                        // PHASE 1: a moved zombie that's now attack-ready commands its attack.
-                        if (zombieAttackReady !== null && gameState.zombies && gameState.zombies[zombieAttackReady] &&
-                            gameState.zombies[zombieAttackReady].owner === myKey) {
-                            const z = gameState.zombies[zombieAttackReady];
-                            moveZombie(zombieAttackReady, z.position, { commandAttack: true });
-                            return;
+                        // PHASE 1: a moved zombie that's now attack-ready commands its attack --
+                        // and so does an unmoved zombie an opponent (or the mob) walked onto,
+                        // which never sets zombieAttackReady since that only fires on the
+                        // zombie's OWN move (same fix as the human click handler, for the same
+                        // bug: an AI-owned zombie could otherwise sit there forever ignoring a
+                        // target that came to it).
+                        const myZombieIdx = (gameState.zombies || []).findIndex(z => z.owner === myKey);
+                        if (myZombieIdx !== -1) {
+                            const z = gameState.zombies[myZombieIdx];
+                            const ready = zombieAttackReady === myZombieIdx ||
+                                (!zombieHasMoved && zombieIsOnLiveTarget(gameState, z));
+                            if (ready) {
+                                moveZombie(myZombieIdx, z.position, { commandAttack: true });
+                                return;
+                            }
                         }
 
                         // PHASE 2: an unmoved zombie farms crops, or hunts once it can reach Yellow.
@@ -6333,7 +6385,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-17px, 94px)' : 'none'}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-22px, 124px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6346,7 +6398,7 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(20px, -70px)' : 'none'}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(25px, -70px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6364,7 +6416,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(20px, 130px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(25px, 147px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -6383,7 +6435,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-20px, -70px)'}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-25px, -70px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -7000,15 +7052,19 @@ return (
                                                         
                                                         if (z.owner !== gameState.currentPlayer) return;
 
-                                                        // MOB COLOC: if the zombie is already standing on the mob (e.g. both
-                                                        // spawned on the same space), don't force an attack on the very first
-                                                        // click -- that denied the player any chance to move it instead. If
-                                                        // it's already selected (this is the second click) and still on the
-                                                        // mob, command the attack in place; otherwise fall through and select
-                                                        // it for movement like any other zombie.
-                                                        const zombieMobPos = gameState.angryMob?.position || null;
-                                                        const colocatedWithMob = !!(zombieMobPos && z.position === zombieMobPos && !gameState.angryMob?.retreating);
-                                                        if (!zombieHasMoved && selectedZombie === i && colocatedWithMob) {
+                                                        // COLOCATED WITH A TARGET: the zombie can be standing on the mob
+                                                        // OR a living opponent without having moved there itself this
+                                                        // turn -- either one can just as easily walk onto a stationary
+                                                        // zombie. Don't force an attack on the very first click -- that
+                                                        // denied the player any chance to move it instead. If it's
+                                                        // already selected (this is the second click) and still on the
+                                                        // target, command the attack in place; otherwise fall through
+                                                        // and select it for movement like any other zombie. This used
+                                                        // to only check the mob, so a zombie an opposing WIZARD walked
+                                                        // onto had no way to attack it at all (Chris: "yellow zombie
+                                                        // was unable to attack purple").
+                                                        const colocatedWithTarget = !zombieHasMoved && zombieIsOnLiveTarget(gameState, z);
+                                                        if (!zombieHasMoved && selectedZombie === i && colocatedWithTarget) {
                                                             moveZombie(i, z.position, { commandAttack: true });
                                                             setSelectedZombie(null);
                                                             setZombieValidMoves([]);
@@ -7024,12 +7080,12 @@ return (
                                                         }
 
                                                         // Otherwise: select it for movement (once per turn). If it's
-                                                        // standing on the mob, clicking it again -- above -- commands an
-                                                        // attack in place instead of moving it.
+                                                        // standing on the mob or a living opponent, clicking it again --
+                                                        // above -- commands an attack in place instead of moving it.
                                                         setSelectedZombie(i);
                                                         setZombieValidMoves(getValidMoves(space, 3, { mode: 'zombie', actorKey: gameState.currentPlayer }));
-                                                        if (colocatedWithMob) {
-                                                            setTempMessage('Zombie is on the mob -- move it, or click it again to attack.', 2400);
+                                                        if (colocatedWithTarget) {
+                                                            setTempMessage('Zombie is on a target -- move it, or click it again to attack.', 2400);
                                                         }
                                                     }}
                                                 >
@@ -7203,7 +7259,7 @@ return (
                                             background: `url(${IMAGES.hpVmMarker})`,
                                             backgroundSize: '100% 100%',
                                             backgroundRepeat: 'no-repeat',
-                                            transform: 'translate(-15px, 15px)',
+                                            transform: 'translate(-25px, 15px) scale(1.3333)', /* W10 more + ~1/3 bigger */
                                             zIndex: 2,
                                             transition: 'top 420ms ease'
                                         }} />
@@ -7453,7 +7509,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
-                            nudge: is4PMode ? { x: 10, y: 25 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: 10, y: 75 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7463,6 +7519,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '41%',
                             width: (is3PMode || is4PMode) ? '5%' : '20%',
+                            nudge: is4PMode ? { x: 0, y: -60 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7473,6 +7530,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '52%',
                             width: '5%',
+                            nudge: is4PMode ? { x: 0, y: 60 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7484,6 +7542,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: '41%',
                             width: '5%',
+                            nudge: { x: 0, y: -60 },
                             zIndex: 3000
                         })}
 
@@ -7780,7 +7839,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 left: gameState.currentPlayer === 'yellow'
                                     ? (is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)')
                                     : 'calc(83.1% + 100px)',
-                                top: (gameState.currentPlayer === 'yellow' && is4PMode) ? 'calc(8% - 5px + 300px)' : 'calc(4.2% + 30px)',
+                                top: (gameState.currentPlayer === 'yellow' && is4PMode) ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)',
                                 width: '9.6%',
                                 height: '17.8%',
                                 borderRadius: '18px',
@@ -7810,7 +7869,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
                                 pointerEvents: 'none',
                                 zIndex: 5999,
-                                transform: is4PMode ? 'translate(-4px, 150px)' : 'none'
+                                transform: is4PMode ? 'translate(-4px, 170px)' : 'none'
                             }}
                             draggable="false"
                         />
