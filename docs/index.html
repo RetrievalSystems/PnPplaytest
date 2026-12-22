@@ -517,6 +517,19 @@ to   { transform: translateY(-20%); } /* adjust pan amount if needed */
 @keyframes occSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 </style>
 
+<style id="spell-target-anim-css">
+@keyframes freezeSnowflakePulse {
+  0% { opacity: 0.75; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.08); }
+  100% { opacity: 0.75; transform: scale(0.94); }
+}
+@keyframes blightPortraitPulse {
+  0% { opacity: 0.7; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 0.7; transform: scale(0.92); }
+}
+</style>
+
 
 <style id="vm-hp-offsets">
   /* VM bar + highlight */
@@ -1486,6 +1499,19 @@ const WHEEL_ONCE_PER_ROUND = false;
 	            const ACTIVE_PLAYERS = is4PMode ? ['yellow', 'blue', 'purple', 'teal'] : is3PMode ? ['yellow', 'blue', 'purple'] : ['yellow', 'blue'];
 	            window.ACTIVE_PLAYERS = ACTIVE_PLAYERS;
 
+            // Best-guess screen anchors for the Late Blight "click your chosen
+            // opponent's portrait" picker -- each one reuses that player's own HP
+            // marker position (the one spot per player already pixel-tuned against
+            // the real HUD art) as a stand-in for "their portrait's neighborhood."
+            // Nudge these if they don't land on the actual portrait art once this
+            // is visible -- same iterative process as every other HUD element.
+            const PORTRAIT_CLICK_ANCHORS = {
+                yellow: { left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(-17px, 94px)' : 'none' },
+                blue: { right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(25px, -70px)' : 'none' },
+                purple: { right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(25px, 147px)' : 'none' },
+                teal: { left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', transform: 'translate(-25px, -70px)' }
+            };
+
 const [charSelected, setCharSelected] = useState(null);
 const [charHoverIdx, setCharHoverIdx] = useState(null);
 	            const [gameState, setGameState] = useState(() => buildInitialState());
@@ -1660,8 +1686,11 @@ useEffect(() => {
             const [currentOccurrence, setCurrentOccurrence] = useState(null);
             window.setShowOccurrence = setShowOccurrence;
             window.setCurrentOccurrence = setCurrentOccurrence;
-            const [freezeTargeting, setFreezeTargeting] = useState(null);
-            useEffect(() => { try { freezeTargetingRef.current = freezeTargeting; } catch(e) {} }, [freezeTargeting]);
+            // Late Blight's "click your chosen opponent's portrait" picker: set only
+            // when 2+ living opponents are all legal targets (one spell, protected,
+            // has crops) and a human caster has to actually choose between them.
+            // { casterKey, options: [opponentKey, ...] }
+            const [lateBlightTargeting, setLateBlightTargeting] = useState(null);
 
             const [pendingBloom, setPendingBloom] = useState(0);
             const pendingBloomRef = useRef(0);
@@ -1907,7 +1936,6 @@ const mobSfxRef = useRef({ lastPos: null, active: false });
 const vitalityThisTurnRef = useRef(false);
 const freezeSfxActiveRef = useRef(false);
 const protectSfxActiveRef = useRef(false);
-const freezeTargetingRef = useRef(null);
 
 // Start Freeze ambience (ice + polar wind) immediately when Freeze is CAST,
 // and keep it running until the frozen player starts their next legitimate turn.
@@ -2896,79 +2924,34 @@ useEffect(() => {
                 const caster = newState.currentPlayer;
                 const from = newState.players[caster].position;
 
-                // `target.key` is whichever specific living opponent (yellow/blue/purple)
-                // the player actually clicked the cursor on -- there is no fixed
-                // "the opponent" once there can be two of them, so every branch below
-                // must key off target.key/target.space, never a hardcoded 2-player guess.
+                // Freeze now targets a SQUARE, not a single disambiguated player/mob --
+                // per Chris's rule change: "the square gets the freeze, anyone on it is
+                // frozen" (so a square holding both the mob AND an opponent freezes both
+                // at once, no need to pick between them). `target.space` is all that's
+                // trustworthy here -- who/what is actually standing there is recomputed
+                // fresh against `newState` rather than trusting whatever was true when
+                // the picker opened.
                 if (spellKey === 'freeze') {
-                    // Freeze has NO range.
-                    // Valid targets: the chosen opponent (not in abode, not protected) OR the angry mob.
-                    if (target.kind === 'mob' && newState.angryMob && target.space === newState.angryMob.position) {
+                    const livingOpponents = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
+                        pk !== caster && newState.players[pk] && !newState.players[pk].eliminated);
+                    let frozeSomething = false;
+                    livingOpponents.forEach(oppKey => {
+                        if (newState.players[oppKey].position === target.space &&
+                            !newState.players[oppKey].inAbode && !newState.players[oppKey].protected) {
+                            newState.players[oppKey].frozen = true;
+                            newState.players[oppKey].freezeSfxPending = true;
+                            frozeSomething = true;
+                        }
+                    });
+                    if (newState.angryMob && newState.angryMob.position === target.space && !newState.angryMob.retreating) {
                         newState.angryMob.frozenTurns = 1;
+                        frozeSomething = true;
+                    }
+                    if (frozeSomething) {
                         triggerFreezeCastFx(target.space);
                         try { playSfxFile('freeze', { volume: 0.6 }); } catch(e) {}
-
-                        // Sync freeze effect to opponent
                         if (window.syncAction && !window._syncingState) {
-                            window.syncAction('spell_effect', {
-                                effect: 'freeze',
-                                target: target.space
-                            });
-                        }
-                    } else if (target.kind === 'player' && target.key && newState.players[target.key] &&
-                               !newState.players[target.key].inAbode && !newState.players[target.key].protected) {
-                        const oppKey = target.key;
-                        newState.players[oppKey].frozen = true;
-                        newState.players[oppKey].freezeSfxPending = true;
-                        triggerFreezeCastFx(newState.players[oppKey].position);
-
-                        // Sync freeze effect to opponent
-                        if (window.syncAction && !window._syncingState) {
-                            window.syncAction('spell_effect', {
-                                effect: 'freeze',
-                                target: newState.players[oppKey].position
-                            });
-                        }
-                    }
-                } else if (spellKey === 'deathsBreath') {
-                    // Mirrors castSpellAction's own deathsBreath case, but resolved
-                    // against whichever specific target the player picked from the
-                    // ambiguity cursor, instead of a single hardcoded opponent -- this
-                    // was previously missing entirely, so an ambiguous Death's Breath
-                    // cast (two living opponents in range, or an opponent plus a real
-                    // mob) silently consumed the spell with no effect once a target
-                    // was clicked.
-                    playSfxFile('deathsbreath', { volume: 0.85 });
-                    window.setTimeout(() => fadeOutSfx('deathsbreath', 900), 3000);
-                    triggerDeathsBreathHaze(from);
-
-                    if (target.kind === 'mob' && newState.angryMob && target.space === newState.angryMob.position && !newState.angryMob.retreating) {
-                        triggerCloud(from, target.space);
-                        triggerFx(target.space, 'mob');
-                        if (window.syncAction && !window._syncingState) {
-                            window.syncAction('spell_effect', { effect: 'deathsBreath', from: from, to: target.space });
-                        }
-                        window._mobAnimating = false;
-                        newState.angryMob = null;
-                        try { playSfxFile('crowdscream', { volume: 0.35 }); } catch(e) {}
-                        if (window.playAngryMobBurst) { window.playAngryMobBurst(1500, 0, 0.35); }
-                        newState.villagerMood = 1;
-                        if (window.syncAction && !window._syncingState) {
-                            window.syncAction('mob_abate', { reason: 'deathsBreath' });
-                        }
-                    } else if (target.kind === 'player' && target.key && newState.players[target.key] &&
-                               !newState.players[target.key].protected && !newState.players[target.key].inAbode) {
-                        const oppKey = target.key;
-                        const oppPos = newState.players[oppKey].position;
-                        newState.players[oppKey].hp -= 4;
-                        triggerCloud(from, oppPos);
-                        triggerFx(oppPos, 'spell');
-                        if (window.syncAction && !window._syncingState) {
-                            window.syncAction('spell_effect', { effect: 'deathsBreath', from: from, to: oppPos });
-                        }
-                        if (newState.players[oppKey].hp <= 0) {
-                            const winner = markEliminatedCheckWinner(newState, oppKey);
-                            if (winner) declareWinner(winner, newState);
+                            window.syncAction('spell_effect', { effect: 'freeze', target: target.space });
                         }
                     }
                 }
@@ -3005,25 +2988,26 @@ const castSpellAction = (spellKey) => {
                     const mobPos = newState.angryMob?.position;
                     const t = [];
                     if (spellKey === 'freeze') {
-                        // Freeze has NO range.
+                        // Freeze has NO range, and now targets a SQUARE rather than a
+                        // specific player/mob -- per Chris: "the square gets the freeze,
+                        // anyone on it is frozen", so a square the mob and an opponent
+                        // both happen to occupy is just one target, not two to choose
+                        // between. Each entry here is a distinct space, carrying along
+                        // who/what is actually on it (used to size/light the snowflake
+                        // reticle -- more riding on a square, bigger glow).
+                        const bySpace = {};
                         livingOpponents.forEach(oppKey => {
                             if (!newState.players[oppKey].inAbode && !newState.players[oppKey].protected) {
-                                t.push({ kind: 'player', key: oppKey, space: newState.players[oppKey].position });
+                                const sp = newState.players[oppKey].position;
+                                if (!bySpace[sp]) bySpace[sp] = { space: sp, playerKeys: [], hasMob: false };
+                                bySpace[sp].playerKeys.push(oppKey);
                             }
                         });
-                        if (newState.angryMob && mobPos) {
-                            t.push({ kind: 'mob', space: mobPos });
+                        if (newState.angryMob && mobPos && !newState.angryMob.retreating) {
+                            if (!bySpace[mobPos]) bySpace[mobPos] = { space: mobPos, playerKeys: [], hasMob: false };
+                            bySpace[mobPos].hasMob = true;
                         }
-                    }
-                    if (spellKey === 'deathsBreath') {
-                        livingOpponents.forEach(oppKey => {
-                            const oppPos = newState.players[oppKey].position;
-                            if (inRange(from, oppPos, 1) && !newState.players[oppKey].inAbode) t.push({ kind: 'player', key: oppKey, space: oppPos });
-                        });
-                        // A retreating/vanishing mob can't actually be abated here (see the
-                        // deathsBreath case) -- don't offer it as a target or it can silently
-                        // eat the cast (and the spell card) with no real effect.
-                        if (inRange(from, mobPos, 1) && newState.angryMob && !newState.angryMob.retreating) t.push({ kind: 'mob', space: mobPos });
+                        Object.values(bySpace).forEach(entry => t.push(entry));
                     }
                     if (spellKey === 'fieryBlast') {
                         livingOpponents.forEach(oppKey => {
@@ -3047,60 +3031,78 @@ const castSpellAction = (spellKey) => {
                 }
 
                 if (spellKey === 'lateBlight') {
+                    // Which opponent to hit used to be hardcoded to `livingOpponents[0]`
+                    // (whoever's first in turn order) -- harmless in 2-player (there's
+                    // only one), but in 3-4 player it meant you could never actually
+                    // choose, always hitting the same one regardless of intent. Now:
+                    // figure out who's actually a legal target (not protected, has at
+                    // least one crop), auto-resolve if there's only one such opponent,
+                    // otherwise ask the caster to click their portrait.
                     try {
-                        const oppKey = opponent;
-                        const opp = gameState.players[oppKey];
-                        const oppInv = (opp && opp.inventory) ? opp.inventory : {};
-                        const oppTotal = Object.values(oppInv).reduce((a, b) => a + (b || 0), 0);
+                        const hasCrops = (oppKey) => {
+                            const inv = (newState.players[oppKey] && newState.players[oppKey].inventory) || {};
+                            return Object.values(inv).reduce((a, b) => a + (b || 0), 0) > 0;
+                        };
+                        const eligible = livingOpponents.filter(oppKey =>
+                            newState.players[oppKey] && !newState.players[oppKey].protected && hasCrops(oppKey));
 
-                        if (opp && opp.protected) {
-                            setTempMessage('Late Blight fizzles — target is protected', 2600);
+                        if (!eligible.length) {
+                            const anyProtected = livingOpponents.some(oppKey => newState.players[oppKey] && newState.players[oppKey].protected);
+                            setTempMessage(anyProtected
+                                ? 'Late Blight fizzles — target is protected'
+                                : 'Late Blight negated — opponent has no crops', 2600);
                             return;
                         }
-                        if (oppTotal <= 0) {
-                            setTempMessage('Late Blight negated — opponent has no crops', 2600);
+                        if (eligible.length === 1 || isAiCaster) {
+                            // Single legal target, or an AI caster that can't answer the
+                            // portrait picker below -- go for the one with the most crops
+                            // to make the AI's cast count for something.
+                            const pick = eligible.length === 1 ? eligible[0] :
+                                eligible.slice().sort((a, b) => {
+                                    const total = (k) => Object.values(newState.players[k].inventory || {}).reduce((x, y) => x + (y || 0), 0);
+                                    return total(b) - total(a);
+                                })[0];
+                            openRemoveOpponentCropFromChart(pick);
                             return;
                         }
+                        setLateBlightTargeting({ casterKey: caster, options: eligible });
+                        setTempMessage('Click your chosen opponent\'s portrait for Late Blight.', 2800);
                     } catch (e) {
                         // If anything unexpected occurs, fail safe by not entering a selection state.
                         setTempMessage('Late Blight cannot be cast right now', 2200);
-                        return;
                     }
-                    openRemoveOpponentCropFromChart(opponent);
                     return;
                 }
 
                 
 
-                // If this spell can target more than one of (any living opponent, the
-                // mob) at once, it's exclusive-single-target -- ask the user to choose.
-                if (['freeze','deathsBreath'].includes(spellKey)) {
-                    const targets = getSpellTargets(spellKey);
-                    if (targets.length > 1) {
-                        if (isAiCaster) {
-                            // Can't answer the picker UI below -- auto-resolve instead of
-                            // stalling the AI's turn. Prefer finishing off whichever
-                            // living opponent is lowest on HP (the "go for the kill"
-                            // instinct) over the mob, since quelling the mob never wins
-                            // the match.
-                            const playerTargets = targets.filter(t => t.kind === 'player');
-                            const autoPick = playerTargets.length
-                                ? playerTargets.slice().sort((a, b) => newState.players[a.key].hp - newState.players[b.key].hp)[0]
-                                : targets[0];
-                            castSpellToTarget(spellKey, autoPick);
-                            return;
-                        }
-                        setPendingSpellTarget({ spellKey, targets });
-                        setHudMessage('choose target player');
+                // Freeze now targets a SQUARE (see getSpellTargets) -- per Chris's rule
+                // change, "the square gets the freeze, anyone on it is frozen", so
+                // there's no longer a "player vs mob" choice to make, only "which
+                // square" when more than one is valid.
+                if (spellKey === 'freeze') {
+                    const targets = getSpellTargets('freeze');
+                    if (!targets.length) {
+                        setTempMessage('Freeze cannot be cast — no valid targets.', 1800);
                         return;
                     }
-                    // Not ambiguous -- resolve `opponent` to whichever specific living
-                    // opponent (if any) is the actual single valid target, rather than
-                    // leaving it defaulted to "the first living one" (which, in a
-                    // 3-player game with only one of two living opponents in range,
-                    // could be the wrong one).
-                    const onlyPlayerTarget = targets.find(t => t.kind === 'player');
-                    if (onlyPlayerTarget) opponent = onlyPlayerTarget.key;
+                    if (targets.length === 1) {
+                        castSpellToTarget('freeze', targets[0]);
+                        return;
+                    }
+                    if (isAiCaster) {
+                        // The AI doesn't currently cast Freeze at all (see
+                        // aiPickSpellToCast) -- fail safe anyway, favoring whichever
+                        // square has the most riding on it.
+                        const autoPick = targets.slice().sort((a, b) =>
+                            ((b.playerKeys ? b.playerKeys.length : 0) + (b.hasMob ? 1 : 0)) -
+                            ((a.playerKeys ? a.playerKeys.length : 0) + (a.hasMob ? 1 : 0)))[0];
+                        castSpellToTarget('freeze', autoPick);
+                        return;
+                    }
+                    setPendingSpellTarget({ spellKey: 'freeze', targets });
+                    setHudMessage('Select a square to freeze.');
+                    return;
                 }
 switch(spellKey) {
                     case 'heal':
@@ -3112,66 +3114,23 @@ switch(spellKey) {
                         newState.players[caster].spells = newState.players[caster].spells.filter(s => s !== spellKey);
                         setGameState(newState);
                         return;
-                    case 'freeze': {
-                        // Freeze has NO range. Valid targets:
-                        // - Opponent anywhere, if they are NOT in their abode and NOT protected
-                        // - Angry mob anywhere (if present)
-                        const oppPos = newState.players[opponent].position;
-                        const opponentOk = !newState.players[opponent].inAbode && !newState.players[opponent].protected;
-
-                        const mobPos = newState.angryMob?.position;
-                        const mobOk = !!(newState.angryMob && mobPos);
-
-                        const options = [];
-                        if (opponentOk) options.push({ type: 'opponent', space: oppPos, opponentKey: opponent });
-                        if (mobOk) options.push({ type: 'mob', space: mobPos });
-
-                        const applyFreezeTo = (target) => {
-                            if (!target) return;
-                            if (target.type === 'mob') {
-                                newState.angryMob.frozenTurns = 1;
-                                triggerFreezeCastFx(target.space);
-                                // Play freeze SFX for mob too
-                                try { playSfxFile('freeze', { volume: 0.6 }); } catch(e) {}
-                            } else {
-                                newState.players[opponent].frozen = true;
-                                newState.players[opponent].freezeSfxPending = true; // keep ambience through skipped turn
-                                triggerFreezeCastFx(target.space);
-                            }
-                        };
-
-                        // Not viable: do not cast, do not consume the spell.
-                        if (options.length <= 0) {
-                            setTempMessage('Freeze cannot be cast — no valid targets.', 1800);
-                            return;
-                        }
-
-                        // Single target: apply immediately (spell will be consumed by the shared consume-at-end logic).
-                        if (options.length === 1) {
-                            applyFreezeTo(options[0]);
-                            break;
-                        }
-
-                        // Multiple valid targets (opponent + mob): require the caster to choose.
-                        // Consume the spell immediately, then wait for a target click.
-                        try {
-                            setFreezeTargeting({ casterKey: caster, options });
-                            setTempMessage('Select a target for Freeze.', 1600);
-                            // remove the spell from caster right away
-                            newState.players[caster].spells = newState.players[caster].spells.filter(s => s !== spellKey);
-                            setGameState(newState);
-                        } catch (e) {}
-                        return;
-                    }
                     case 'deathsBreath': {
                         playSfxFile('deathsbreath', { volume: 0.85 });
                         // Fade the sound after ~3s so it doesn't linger.
                         window.setTimeout(() => fadeOutSfx('deathsbreath', 900), 3000);
                         const from = newState.players[caster].position;
-                        const oppPos = newState.players[opponent].position;
-                        const oppOk = (getDistance(from, oppPos) <= 1) &&
-                                      !newState.players[opponent].protected &&
-                                      !newState.players[opponent].inAbode;
+
+                        // Hits EVERY living opponent within 1 space at once -- same as
+                        // Fiery Blast within 3. Per Chris: both "affect anyone in their
+                        // range", full stop, no target choice for either. This used to
+                        // only ever hit a single (possibly ambiguity-picked) opponent,
+                        // despite the spell's own description saying it hits everyone
+                        // adjacent -- that mismatch is the bug being fixed here.
+                        const hittableOpponents = livingOpponents.filter(oppKey =>
+                            (getDistance(from, newState.players[oppKey].position) <= 1) &&
+                            !newState.players[oppKey].protected &&
+                            !newState.players[oppKey].inAbode);
+                        const oppOk = hittableOpponents.length > 0;
 
                         const mobPos = newState.angryMob?.position;
                         const mobOk = !!(mobPos && getDistance(from, mobPos) <= 1 && !newState.angryMob?.retreating);
@@ -3181,30 +3140,33 @@ switch(spellKey) {
                             return;
                         }
 
+                        triggerDeathsBreathHaze(from); // White expanding haze from caster
 
-                        // Prefer hitting the opponent if valid; otherwise abate the mob if valid.
+                        let deathsBreathWinner = null;
                         if (oppOk) {
-                            newState.players[opponent].hp -= 4;
-                            triggerDeathsBreathHaze(from); // White expanding haze from caster
-                            triggerCloud(from, oppPos);
-                            triggerFx(oppPos, 'spell');
-                            
-                            // Sync cloud effect and haze to opponent
-                            if (window.syncAction && !window._syncingState) {
-                                window.syncAction('spell_effect', {
-                                    effect: 'deathsBreath',
-                                    from: from,
-                                    to: oppPos
-                                });
-                            }
-                            
-                            if (newState.players[opponent].hp <= 0) {
-                                const winner = markEliminatedCheckWinner(newState, opponent);
-                                if (winner) declareWinner(winner, newState);
-                            }
-                        } else if (mobOk) {
+                            hittableOpponents.forEach(oppKey => {
+                                const oppPos = newState.players[oppKey].position;
+                                newState.players[oppKey].hp -= 4;
+                                triggerCloud(from, oppPos);
+                                triggerFx(oppPos, 'spell');
+
+                                // Sync cloud effect and haze to opponent
+                                if (window.syncAction && !window._syncingState) {
+                                    window.syncAction('spell_effect', {
+                                        effect: 'deathsBreath',
+                                        from: from,
+                                        to: oppPos
+                                    });
+                                }
+
+                                if (newState.players[oppKey].hp <= 0) {
+                                    const winner = markEliminatedCheckWinner(newState, oppKey);
+                                    if (winner) deathsBreathWinner = winner;
+                                }
+                            });
+                        }
+                        if (mobOk) {
                             // Mob abates immediately
-                            triggerDeathsBreathHaze(from); // White expanding haze from caster
                             triggerCloud(from, mobPos);
                             triggerFx(mobPos, 'mob');
 
@@ -3233,7 +3195,7 @@ switch(spellKey) {
                             // pattern already used elsewhere in this file.
                             if (window.playAngryMobBurst) { window.playAngryMobBurst(1500, 0, 0.35); }
                             newState.villagerMood = 1;
-                            
+
                             // Sync mob abatement to opponent (force removal)
                             if (window.syncAction && !window._syncingState) {
                                 window.syncAction('mob_abate', {
@@ -3241,6 +3203,7 @@ switch(spellKey) {
                                 });
                             }
                         }
+                        if (deathsBreathWinner) declareWinner(deathsBreathWinner, newState);
                         break;
                     }
                     case 'fieryBlast': {
@@ -3839,33 +3802,13 @@ setPickRemaining(count);
                 }
             };
 
-            const handleFreezeTargetPick = (target) => {
-                if (!target) return;
-                const casterKey = freezeTargeting?.casterKey;
-                const spellColor = casterKey === 'blue' ? 'rgba(96,165,250,0.95)' : 'rgba(250,204,21,0.95)';
-
-                try {
-                    const newState = { ...gameState };
-                    const opponentKey = (casterKey === 'yellow') ? 'blue' : 'yellow';
-
-                    if (target.type === 'mob') {
-                        if (newState.angryMob) {
-                            newState.angryMob.frozenTurns = 1;
-                            triggerFreezeCastFx(target.space);
-                            // Play freeze SFX for mob
-                            try { playSfxFile('freeze', { volume: 0.6 }); } catch(e) {}
-                        }
-                    } else {
-                        newState.players[opponentKey].frozen = true;
-                        newState.players[opponentKey].freezeSfxPending = true;
-                        triggerFreezeCastFx(target.space);
-                    }
-
-                    setFreezeTargeting(null);
-                    setGameState(newState);
-                } catch (e) {
-                    try { setFreezeTargeting(null); } catch(e2) {}
-                }
+            // Resolves Late Blight's "click your chosen opponent's portrait" picker --
+            // opens the same crop-removal chart the single-target path always used,
+            // just against whichever opponent's portrait was actually clicked.
+            const handleLateBlightPortraitPick = (opponentKey) => {
+                if (!opponentKey) return;
+                setLateBlightTargeting(null);
+                openRemoveOpponentCropFromChart(opponentKey);
             };
 
 
@@ -4247,14 +4190,6 @@ const handleWheelClick = (e) => {
             };
 
 const handleSpaceClick = (space) => {
-                // If we're selecting a Freeze target (opponent vs mob), only allow clicking the highlighted target(s).
-                if (freezeTargeting && freezeTargeting.options && freezeTargeting.options.length) {
-                    const hit = freezeTargeting.options.find(o => o && o.space === space);
-                    if (hit) {
-                        handleFreezeTargetPick(hit);
-                    }
-                    return;
-                }
              // Only allow controlling your own player
 const isHost = (new URLSearchParams(window.location.search).get('role') || 'host') === 'host';
 const myPlayer = isHost ? 'yellow' : 'blue';
@@ -5959,9 +5894,6 @@ if (travel.length > 0) {
                     return 'heal';
                 }
 
-                const mobPos = state.angryMob?.position;
-                const mobAlsoInRange = !!(mobPos && getDistance(blueP.position, mobPos) <= 1 && !state.angryMob?.retreating);
-
                 const hasDeathsBreath = (blueP.spells || []).includes('deathsBreath') && canUseSpellNow(myKey, 'deathsBreath');
                 const hasFieryBlast = (blueP.spells || []).includes('fieryBlast') && canUseSpellNow(myKey, 'fieryBlast');
 
@@ -5972,10 +5904,11 @@ if (travel.length > 0) {
                 const anyHittableWithin = (range) => views.some(({ view }) =>
                     !view.protected && !view.inAbode && getDistance(blueP.position, view.position) <= range);
 
-                // Skip deathsBreath when the mob is ALSO in range at the same moment --
-                // that's the one case the game opens a target-choice UI for, which the
-                // AI can't answer, so it waits rather than risk casting into that UI.
-                if (hasDeathsBreath && anyHittableWithin(1) && !mobAlsoInRange) {
+                // Death's Breath now always auto-hits everyone in range (opponent AND
+                // the mob at once, if both are there) with no target-choice UI to get
+                // stuck on, so there's no longer a reason to hold off just because the
+                // mob happens to be in range too.
+                if (hasDeathsBreath && anyHittableWithin(1)) {
                     return 'deathsBreath';
                 }
                 if (hasFieryBlast && anyHittableWithin(3)) {
@@ -6016,7 +5949,7 @@ if (travel.length > 0) {
                 const aiControlled = is4PMode ? (myKey === 'blue' || myKey === 'purple' || myKey === 'teal') : is3PMode ? (myKey === 'blue' || myKey === 'purple') : myKey === 'blue';
                 if (!aiControlled) return;
                 if (spinning || showSpellChart || showOccurrence || showCropPickOption || selectingTeleport ||
-                    pendingSpellTarget || gameState.awaitingCropPickDecision) return;
+                    pendingSpellTarget || lateBlightTargeting || gameState.awaitingCropPickDecision) return;
 
                 const aiDelay = setTimeout(() => {
                     try {
@@ -6112,7 +6045,7 @@ if (travel.length > 0) {
 
                 return () => clearTimeout(aiDelay);
             }, [gameState, zombieAttackReady, zombieHasMoved, spinning, showSpellChart, showOccurrence,
-                showCropPickOption, selectingTeleport, pendingSpellTarget, gameOver]);
+                showCropPickOption, selectingTeleport, pendingSpellTarget, lateBlightTargeting, gameOver]);
 
             // Resolve a Bloom crop pick on Blue's behalf -- see aiPickBloomCropType
             // above for why this exists. Fires once per remaining pick (pickRemaining
@@ -6816,18 +6749,6 @@ return (
                                             )}
 
                                             
-                                            {freezeTargeting && freezeTargeting.options && freezeTargeting.options.some(o => o && o.space === space) && (
-                                                <div
-                                                    onClick={(e) => { e.stopPropagation(); handleSpaceClick(space); }}
-                                                    style={{
-                                                        position: 'absolute',
-                                                        inset: 0,
-                                                        pointerEvents: 'auto',
-                                                        cursor: 'pointer'
-                                                    }}
-                                                    title="Click to freeze"
-                                                />
-                                            )}
 {freezeCastFx && freezeCastFx.space === space && (
                                                 <>
                                                     <div className="hw-freeze-ring" />
@@ -7101,10 +7022,23 @@ return (
                                     );
                                 })
                             )}
-                        {/* Target selection overlay (hover reticle) */}
+                        {/* Freeze target overlay -- a pulsing snowflake over each valid
+                            SQUARE (not a specific player/mob anymore -- see Freeze's
+                            new square-based targeting). Size and glow scale with how
+                            much is actually riding on that square: a square holding
+                            both the mob and an opponent stands out more than one
+                            holding just a single opponent, per Chris's request that
+                            the reticle be "the size and luminosity of the target." */}
                         {pendingSpellTarget && pendingSpellTarget.targets && pendingSpellTarget.targets.map((t, i) => {
                             const c = spaceCenterPx(t.space);
                             const isHover = hoverSpellTargetSpace === t.space;
+                            const occupantCount = (t.playerKeys ? t.playerKeys.length : 0) + (t.hasMob ? 1 : 0);
+                            const bigTarget = occupantCount > 1;
+                            const baseSize = bigTarget ? 58 : 42;
+                            const size = isHover ? baseSize + 12 : baseSize;
+                            const glowFilter = bigTarget
+                                ? 'drop-shadow(0 0 10px rgba(173,230,255,0.95)) drop-shadow(0 0 26px rgba(173,230,255,0.75))'
+                                : 'drop-shadow(0 0 8px rgba(173,230,255,0.85))';
                             return (
                                 <div key={`tgt-${i}`} className="absolute inset-0" style={{ zIndex: 99999, pointerEvents: 'none' }}>
                                     <div
@@ -7117,8 +7051,11 @@ return (
                                             height: '72px',
                                             borderRadius: '999px',
                                             pointerEvents: 'auto',
-                                            cursor: 'crosshair',
-                                            background: 'rgba(0,0,0,0.0)'
+                                            cursor: 'pointer',
+                                            background: 'rgba(0,0,0,0.0)',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center'
                                         }}
                                         onMouseEnter={() => setHoverSpellTargetSpace(t.space)}
                                         onMouseLeave={() => setHoverSpellTargetSpace(null)}
@@ -7127,39 +7064,62 @@ return (
                                             castSpellToTarget(pendingSpellTarget.spellKey, t);
                                             setHoverSpellTargetSpace(null);
                                         }}
-                                        title={t.kind === 'mob' ? 'Target mob' : 'Target player'}
+                                        title={bigTarget ? 'Freeze everyone on this square' : 'Freeze this square'}
                                     >
-                                        {isHover && (
-                                            <>
-                                                {/* White ring */}
-                                                <div style={{
-                                                    position: 'absolute',
-                                                    inset: 0,
-                                                    borderRadius: '999px',
-                                                    border: '3px solid rgba(255,255,255,0.95)',
-                                                    boxShadow: '0 0 18px rgba(255,255,255,0.6)',
-                                                    pointerEvents: 'none'
-                                                }} />
-                                                {/* Crosshair pips */}
-                                                <div style={{ position: 'absolute', left: '50%', top: '10%', transform: 'translate(-50%, -50%)', width: '14px', height: '14px' }}>
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '2px', height: '14px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '14px', height: '2px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                </div>
-                                                <div style={{ position: 'absolute', left: '90%', top: '50%', transform: 'translate(-50%, -50%)', width: '14px', height: '14px' }}>
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '2px', height: '14px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '14px', height: '2px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                </div>
-                                                <div style={{ position: 'absolute', left: '50%', top: '90%', transform: 'translate(-50%, -50%)', width: '14px', height: '14px' }}>
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '2px', height: '14px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '14px', height: '2px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                </div>
-                                                <div style={{ position: 'absolute', left: '10%', top: '50%', transform: 'translate(-50%, -50%)', width: '14px', height: '14px' }}>
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '2px', height: '14px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                    <div style={{ position: 'absolute', left: '50%', top: '50%', width: '14px', height: '2px', background: 'rgba(255,255,255,0.95)', transform: 'translate(-50%, -50%)' }} />
-                                                </div>
-                                            </>
-                                        )}
+                                        <div style={{
+                                            fontSize: `${size}px`,
+                                            lineHeight: 1,
+                                            filter: glowFilter,
+                                            animation: 'freezeSnowflakePulse 1.4s ease-in-out infinite',
+                                            transition: 'font-size 150ms ease-out'
+                                        }}>❄️</div>
                                     </div>
+                                </div>
+                            );
+                        })}
+
+                        {/* Late Blight target overlay -- a pulsing ring over each eligible
+                            opponent's portrait area, per Chris: "click chosen opponent's
+                            portrait." The outer box is positioned exactly like that
+                            player's own HP marker (the one spot per player already
+                            pixel-tuned against the real HUD art); the ring itself is
+                            centered inside it. Nudge PORTRAIT_CLICK_ANCHORS if it doesn't
+                            land on the real portrait art once this is visible. */}
+                        {lateBlightTargeting && lateBlightTargeting.options && lateBlightTargeting.options.map((oppKey) => {
+                            const anchor = PORTRAIT_CLICK_ANCHORS[oppKey];
+                            if (!anchor) return null;
+                            return (
+                                <div
+                                    key={`blight-${oppKey}`}
+                                    style={{
+                                        position: 'absolute',
+                                        left: anchor.left,
+                                        right: anchor.right,
+                                        top: anchor.top,
+                                        width: anchor.width,
+                                        height: anchor.height,
+                                        transform: anchor.transform,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        pointerEvents: 'none',
+                                        zIndex: 6400
+                                    }}
+                                >
+                                    <div
+                                        onClick={(e) => { e.stopPropagation(); handleLateBlightPortraitPick(oppKey); }}
+                                        style={{
+                                            width: '100px',
+                                            height: '100px',
+                                            borderRadius: '999px',
+                                            border: '4px solid rgba(255,140,0,0.95)',
+                                            boxShadow: '0 0 18px rgba(255,140,0,0.85), 0 0 36px rgba(255,140,0,0.5)',
+                                            animation: 'blightPortraitPulse 1.1s ease-in-out infinite',
+                                            cursor: 'pointer',
+                                            pointerEvents: 'auto'
+                                        }}
+                                        title="Choose this opponent for Late Blight"
+                                    />
                                 </div>
                             );
                         })}
