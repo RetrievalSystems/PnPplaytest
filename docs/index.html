@@ -2451,7 +2451,9 @@ window.addEventListener('keydown', handleKeyDown);
                 // Forced modal states
                 if (showCropPickOption) {
                     const cropName = CROPS[showCropPickOption.crop]?.name || showCropPickOption.crop;
-                    setBaseMessage(`Inventory full — pick or leave ${cropName}.`);
+                    setBaseMessage(showCropPickOption.grantOnPick
+                        ? `Only one ${cropName} here — pick it, or leave it for them.`
+                        : `Inventory full — pick or leave ${cropName}.`);
                     return;
                 }
                 if (showSpellChart && (spellChartMode === 'pickCrop' || spellChartMode === 'bloomPickCrop')) {
@@ -3608,20 +3610,37 @@ switch(spellKey) {
                         break;
                     case 'bloom': {
                         // Bloom: after a short beat, open the spell chart for picking a crop (no board click needed).
-                        setPendingBloom(1);
-                        setTempMessage(`${newState.currentPlayer.charAt(0).toUpperCase() + newState.currentPlayer.slice(1)} — Bloom.`, 1400);
-                        window.setTimeout(() => {
-                            try {
-                                if (gameOverRef.current) return; // match ended while this was pending
-                                if ((pendingBloomRef.current || 0) > 0 && !spinning) {
-                                    setPendingBloom(0);
-                                    openBloomPickCropFromChart(1);
+                        // VISIBILITY FIX: this used to open that chart unconditionally, even when
+                        // it was an AI player's own Bloom -- which briefly showed the AI's own
+                        // crop inventory and bloom choices on the human's screen (the shared
+                        // SpellChartModal has no concept of "whose turn, so hide it"). A human
+                        // should never see an opponent's crops outside Late Blight's own
+                        // deliberate portrait-pick flow. So only open the visible picker for the
+                        // local human; resolve an AI's own Bloom silently, right here, with no UI.
+                        if (newState.currentPlayer === localPlayerKey) {
+                            setPendingBloom(1);
+                            setTempMessage(`${newState.currentPlayer.charAt(0).toUpperCase() + newState.currentPlayer.slice(1)} — Bloom.`, 1400);
+                            window.setTimeout(() => {
+                                try {
+                                    if (gameOverRef.current) return; // match ended while this was pending
+                                    if ((pendingBloomRef.current || 0) > 0 && !spinning) {
+                                        setPendingBloom(0);
+                                        openBloomPickCropFromChart(1);
+                                    }
+                                } catch(e) {
+                                    if (gameOverRef.current) return;
+                                    try { setPendingBloom(0); openBloomPickCropFromChart(1); } catch(e2) {}
                                 }
-                            } catch(e) {
-                                if (gameOverRef.current) return;
-                                try { setPendingBloom(0); openBloomPickCropFromChart(1); } catch(e2) {}
+                            }, 420);
+                        } else {
+                            const bloomPlayer = newState.players[newState.currentPlayer];
+                            const pick = aiPickBloomCropType(bloomPlayer);
+                            if (pick) {
+                                const have = bloomPlayer.inventory[pick] || 0;
+                                bloomPlayer.inventory[pick] = have + 1;
                             }
-                        }, 420);
+                            setTempMessage(`${newState.currentPlayer.charAt(0).toUpperCase() + newState.currentPlayer.slice(1)} — Bloom.`, 1400);
+                        }
                         break;
                     }
                     case 'blight':
@@ -3830,6 +3849,20 @@ setPickRemaining(count);
                 if (shouldPick) {
                     if (opt && ns.crops && ns.crops[opt.space]) {
                         ns.crops[opt.space].collected = true;
+                    }
+                    // CONFLATION FIX: this dialog is reused for two different reasons --
+                    // (a) your inventory slot for this crop is genuinely full (nothing to
+                    // gain by picking, so no inventory change), and (b) you and another
+                    // player share a space when a crop regrows and BOTH have room, so it's
+                    // just a question of who gets the one token (opt.grantOnPick). Case
+                    // (b) was wrongly treated like case (a) -- "Pick it" marked the crop
+                    // collected but never actually added it to your inventory. Only grant
+                    // it here when there's genuinely room, matching the real slot cap.
+                    if (opt && opt.grantOnPick && ns.players && ns.players[ns.currentPlayer]) {
+                        const p = ns.players[ns.currentPlayer];
+                        const have = p.inventory[opt.crop] || 0;
+                        const max = (CROPS[opt.crop]?.slots) || 1;
+                        if (have < max) p.inventory[opt.crop] = have + 1;
                     }
                 }
 
@@ -4167,15 +4200,21 @@ const handleWheelClick = (e) => {
                 endTurnFromSnapshot(snap);
 
                 // Reveal the next player's occurrence automatically (except for Yellow's very first move).
+                // DOUBLE-SPIN FIX: this used to also call spinOccurrenceWheel() directly for the
+                // non-first-move case, racing with the "auto-spin at the start of each turn"
+                // useEffect above (which reacts to currentPlayer changing and does the exact
+                // same job). Both read wheelSpunThisTurn from their own stale render closure, so
+                // occasionally both won the race and the new turn got rolled twice -- an extra,
+                // unearned occurrence on top of the real one (seen in a playtest log as e.g. a
+                // player getting both "nothing" and "lethargy", or both "bloom" and "blight", in
+                // the same turn). The useEffect already spins exactly once per turn on its own;
+                // this just needs to leave that to it and keep its own first-move-only job.
                 window.setTimeout(() => {
                     const st = latestStateRef.current;
                     if (!st) return;
                     const nextKey = st.currentPlayer;
                     const isFirst = !!st.firstMove?.[nextKey];
-                    if (!isFirst) {
-                        setWheelSpunThisTurn(true);
-                        spinOccurrenceWheel();
-                    } else {
+                    if (isFirst) {
                         setWheelSpunThisTurn(true);
                         autoShowCurrentMoves(st, maxMoveDistanceRef.current || 3);
                     }
@@ -4848,10 +4887,13 @@ setTempMessage(`${player.charAt(0).toUpperCase() + player.slice(1)} — click yo
                             setTempMessage(`Both players collect ${CROPS[crop]?.name || crop} as it regrows.`, 2000);
                         } else {
                             // Both have room and neither is full - show pick/leave for current player only
-                            // (opponent will get their chance when their turn starts)
+                            // (opponent will get their chance when their turn starts). grantOnPick
+                            // tells handleCropPickDecision this is a "who gets the one token"
+                            // choice, not an "inventory's full, nothing to gain" choice -- so
+                            // picking here must actually add it to the inventory.
                             state.awaitingCropPickDecision = true;
                             setGameState(state);
-                            setShowCropPickOption({ space: currentPos, crop, from: 'turn-start' });
+                            setShowCropPickOption({ space: currentPos, crop, from: 'turn-start', grantOnPick: true });
                             return false; // Indicate that we're waiting for decision
                         }
                     } else {
@@ -6318,7 +6360,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-22px, 124px)' : 'none'}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-32px, 164px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6331,7 +6373,7 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(25px, -70px)' : 'none'}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, -75px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6349,7 +6391,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(25px, 147px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(35px, 167px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -6368,7 +6410,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-25px, -70px)'}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-28px, -75px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -7219,7 +7261,7 @@ return (
                                             background: `url(${IMAGES.hpVmMarker})`,
                                             backgroundSize: '100% 100%',
                                             backgroundRepeat: 'no-repeat',
-                                            transform: 'translate(-25px, 15px) scale(1.3333)', /* W10 more + ~1/3 bigger */
+                                            transform: 'translate(-35px, 35px) scale(1.3333)', /* W10 more + ~1/3 bigger, S20+W10 further */
                                             zIndex: 2,
                                             transition: 'top 420ms ease'
                                         }} />
@@ -7469,7 +7511,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
-                            nudge: is4PMode ? { x: 10, y: 75 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: 25, y: 110 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7479,7 +7521,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '41%',
                             width: (is3PMode || is4PMode) ? '5%' : '20%',
-                            nudge: is4PMode ? { x: 0, y: -60 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -25, y: -105 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7490,7 +7532,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '52%',
                             width: '5%',
-                            nudge: is4PMode ? { x: 0, y: 60 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -25, y: 100 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7502,7 +7544,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: '41%',
                             width: '5%',
-                            nudge: { x: 0, y: -60 },
+                            nudge: { x: 20, y: -105 },
                             zIndex: 3000
                         })}
 
