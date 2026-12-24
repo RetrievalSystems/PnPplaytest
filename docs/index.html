@@ -333,11 +333,14 @@
            final kill) is actually announced instead of them just quietly
            stopping their turns. Plays once and holds at the end state. */
         @keyframes hwEliminateFade {
-            0% { opacity: 1; transform: translateY(0px) scale(1); }
-            100% { opacity: 0; transform: translateY(-60px) scale(0.85); }
+            0% { opacity: 1; filter: none; }
+            100% { opacity: 0.5; filter: grayscale(0.9) brightness(0.45); }
         }
         .hw-eliminated {
-            animation: hwEliminateFade 1.8s ease-in forwards;
+            /* Defeated wizards stay visible but dim/greyed-out, rather than vanishing --
+               Chris wants it clear who's still in it at a glance, not for them to
+               disappear from the HUD entirely. */
+            animation: hwEliminateFade 1.2s ease-in forwards;
             pointer-events: none;
         }
 
@@ -667,6 +670,7 @@ to   { transform: translateY(-20%); } /* adjust pan amount if needed */
       './sounds/choose.mp3', './sounds/polarwind.mp3', './sounds/ice.mp3', './sounds/win.mp3',
       './sounds/tea.mp3', './sounds/drink.mp3', './sounds/birds.mp3', './sounds/vitality.mp3',
       './sounds/spellcrafted.mp3', './sounds/grunt.mp3', './sounds/drips.mp3',
+      './sounds/wizardout.mp3',
     ];
     try {
       PRELOAD_SOUNDS.forEach((src) => {
@@ -1928,6 +1932,7 @@ const SFX_FILES = {
 
   grunt: './sounds/grunt.mp3',
   drips: './sounds/drips.mp3',
+  wizardout: './sounds/wizardout.mp3',
 };
 
 const sfxCacheRef = useRef({});
@@ -4962,6 +4967,10 @@ setTempMessage(`${player.charAt(0).toUpperCase() + player.slice(1)} — click yo
             const markEliminatedCheckWinner = (state, deadKey) => {
                 if (!state.players[deadKey] || state.players[deadKey].eliminated) return null;
                 state.players[deadKey] = { ...state.players[deadKey], eliminated: true, hp: 0 };
+                // Single choke point for every kill site (spell, zombie, or the mob) --
+                // the one sound/visual cue for "a wizard just went down" belongs here,
+                // not duplicated at each call site.
+                try { playSfxFile('wizardout', { volume: 0.85 }); } catch (e) {}
 
                 // A dead wizard's zombie has nobody left to command -- it dies with
                 // them, regardless of which kill site this came from (spell, zombie
@@ -6360,7 +6369,7 @@ return (
             />
             
             {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-32px, 164px)' : 'none'}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-36px, 159px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6391,7 +6400,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(35px, 167px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(39px, 162px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
