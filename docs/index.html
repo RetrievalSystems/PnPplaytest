@@ -333,14 +333,34 @@
            final kill) is actually announced instead of them just quietly
            stopping their turns. Plays once and holds at the end state. */
         @keyframes hwEliminateFade {
+            0% { opacity: 1; transform: translateY(0px) scale(1); }
+            100% { opacity: 0; transform: translateY(-60px) scale(0.85); }
+        }
+        .hw-eliminated {
+            animation: hwEliminateFade 1.8s ease-in forwards;
+            pointer-events: none;
+        }
+        /* Defeated wizards' HUD portrait (not the board token above, which floats
+           away) stays visible but dims to a dark, greyed-out version instead --
+           Chris wants it clear at a glance who's still in it. */
+        @keyframes hwPortraitDim {
             0% { opacity: 1; filter: none; }
             100% { opacity: 0.5; filter: grayscale(0.9) brightness(0.45); }
         }
-        .hw-eliminated {
-            /* Defeated wizards stay visible but dim/greyed-out, rather than vanishing --
-               Chris wants it clear who's still in it at a glance, not for them to
-               disappear from the HUD entirely. */
-            animation: hwEliminateFade 1.2s ease-in forwards;
+        .hw-portrait-eliminated {
+            animation: hwPortraitDim 1.2s ease-in forwards;
+        }
+        /* Same dimming cue, but as an overlay rectangle for Blue/Purple/Teal's
+           portraits, which are baked into the background HUD art rather than
+           being their own <img> element. */
+        @keyframes hwPortraitOverlayDim {
+            0% { opacity: 0; }
+            100% { opacity: 1; }
+        }
+        .hw-portrait-dim-overlay {
+            animation: hwPortraitOverlayDim 1.2s ease-in forwards;
+            background: rgba(15,15,15,0.6);
+            mix-blend-mode: multiply;
             pointer-events: none;
         }
 
@@ -1235,8 +1255,15 @@ const WHEEL_ONCE_PER_ROUND = false;
                                     height: `${slot.rect[3]*100}%`,
                                 };
 
-                                // Green "inventory/outlet" highlight (same rules as view mode)
-                                const showGreen = (count > 0 && outlets > 0);
+                                // Green "you have this" highlight. Used to also require
+                                // outlets > 0 (an un-crafted spell still needing this
+                                // ingredient), which made the glow vanish the moment you'd
+                                // crafted every spell that uses a crop -- alarming, since it
+                                // looked like the crop itself had been lost, when really you
+                                // just can't craft ANOTHER of that spell right now (the
+                                // greyed-out spell label already says that). You still have
+                                // the crop, so it still shows green.
+                                const showGreen = (count > 0);
                                 const greenShouldPulse = (maxSlots === 2 && count === 1);
 
                                 // Yellow "Bloom choice" highlight (all available slots you can still fill)
@@ -1772,6 +1799,38 @@ useEffect(() => {
             const [craftingFromChart, setCraftingFromChart] = useState(false);
             const [showCropPickOption, setShowCropPickOption] = useState(null);
             window.setShowCropPickOption = setShowCropPickOption;
+            // Action log: "who did what to whom" history, hidden by default and
+            // revealed only while the L key is held down. Craft/cast/teleport events
+            // push onto this; normal board movement does NOT.
+            const [actionLog, setActionLog] = useState([]);
+            const [showActionLog, setShowActionLog] = useState(false);
+            const cap = (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : k);
+            const logAction = (text) => {
+                setActionLog(prev => {
+                    const next = [...prev, { text, t: Date.now() }];
+                    return next.length > 300 ? next.slice(next.length - 300) : next;
+                });
+            };
+            window.logAction = logAction;
+            window.setShowActionLog = setShowActionLog;
+            useEffect(() => {
+                const onLDown = (e) => {
+                    if (e.key !== 'l' && e.key !== 'L') return;
+                    const tag = (e.target && e.target.tagName) || '';
+                    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+                    setShowActionLog(true);
+                };
+                const onLUp = (e) => {
+                    if (e.key !== 'l' && e.key !== 'L') return;
+                    setShowActionLog(false);
+                };
+                window.addEventListener('keydown', onLDown);
+                window.addEventListener('keyup', onLUp);
+                return () => {
+                    window.removeEventListener('keydown', onLDown);
+                    window.removeEventListener('keyup', onLUp);
+                };
+            }, []);
             const [hudMessage, setHudMessage] = useState('');
             const tempMsgUntilRef = useRef(0);
 
@@ -2901,7 +2960,8 @@ useEffect(() => {
                     newState.players[player].spellsCraftedThisTurn = [];
                 }
                 newState.players[player].spellsCraftedThisTurn.push(spellKey);
-                
+
+                logAction(`${cap(player)} crafted ${spell.name}`);
                 setGameState(newState);
                 
                 // Sync spell inventory to opponent
@@ -2942,17 +3002,20 @@ useEffect(() => {
                     const livingOpponents = (window.ACTIVE_PLAYERS || ['yellow', 'blue']).filter(pk =>
                         pk !== caster && newState.players[pk] && !newState.players[pk].eliminated);
                     let frozeSomething = false;
+                    const frozenNames = [];
                     livingOpponents.forEach(oppKey => {
                         if (newState.players[oppKey].position === target.space &&
                             !newState.players[oppKey].inAbode && !newState.players[oppKey].protected) {
                             newState.players[oppKey].frozen = true;
                             newState.players[oppKey].freezeSfxPending = true;
                             frozeSomething = true;
+                            frozenNames.push(cap(oppKey));
                         }
                     });
                     if (newState.angryMob && newState.angryMob.position === target.space && !newState.angryMob.retreating) {
                         newState.angryMob.frozenTurns = 1;
                         frozeSomething = true;
+                        frozenNames.push('the mob');
                     }
                     if (frozeSomething) {
                         triggerFreezeCastFx(target.space);
@@ -2960,6 +3023,7 @@ useEffect(() => {
                         if (window.syncAction && !window._syncingState) {
                             window.syncAction('spell_effect', { effect: 'freeze', target: target.space });
                         }
+                        logAction(`${cap(caster)} cast Freeze at ${frozenNames.join(', ')}`);
                     }
                 }
 
@@ -3115,8 +3179,10 @@ switch(spellKey) {
                     case 'heal':
                         newState.players[caster].hp = Math.min(9, newState.players[caster].hp + 5);
                         playSfxFile('heal', { volume: 0.9 });
+                        logAction(`${cap(caster)} cast Heal`);
                         break;
                     case 'lateBloom':
+                        logAction(`${cap(caster)} cast Late Bloom`);
                         openBloomPickCropFromChart(2);
                         newState.players[caster].spells = newState.players[caster].spells.filter(s => s !== spellKey);
                         setGameState(newState);
@@ -3211,6 +3277,12 @@ switch(spellKey) {
                             }
                         }
                         if (deathsBreathWinner) declareWinner(deathsBreathWinner, newState);
+                        {
+                            const hitNames = [];
+                            if (oppOk) hitNames.push(...hittableOpponents.map(cap));
+                            if (mobOk) hitNames.push('the mob');
+                            logAction(`${cap(caster)} cast Death's Breath${hitNames.length ? ' at ' + hitNames.join(', ') : ''}`);
+                        }
                         break;
                     }
                     case 'fieryBlast': {
@@ -3301,6 +3373,12 @@ switch(spellKey) {
                             }
                         }
                         if (fieryBlastWinner) declareWinner(fieryBlastWinner, newState);
+                        {
+                            const hitNames = [];
+                            if (oppOk) hitNames.push(...hittableOpponents.map(cap));
+                            if (mobOk) hitNames.push('the mob');
+                            logAction(`${cap(caster)} cast Fiery Blast${hitNames.length ? ' at ' + hitNames.join(', ') : ''}`);
+                        }
                         break;
                     }
                     case 'zombification': {
@@ -3311,6 +3389,7 @@ switch(spellKey) {
                         }
                         newState.zombies = (newState.zombies || []);
                         newState.zombies.push({ owner: caster, position: '6F' });
+                        logAction(`${cap(caster)} cast Zombification`);
                         try { playSfxFile('zombie', { volume: 0.4 }); } catch(e) {}
                         
                         // If foxglove is present at 6F and not collected, the zombie auto-collects it
@@ -3341,6 +3420,7 @@ switch(spellKey) {
                         newState.players[caster].protected = true;
                         newState.players[caster].protectionTurns = 2; // Lasts for 2 turn endings (full round)
                         console.log(`🛡️ ${caster === 'yellow' ? 'Yellow' : 'Blue'} cast Protection spell (lasts 2 turns)`);
+                        logAction(`${cap(caster)} cast Protection`);
                         
                         // Destroy EVERY living opponent's zombie (if they have one) --
                         // in 3-player there can be up to two to clear out, not just one.
@@ -3531,6 +3611,7 @@ switch(spellKey) {
                 // consume the Late Blight spell that triggered this
                 newState.players[caster].spells = newState.players[caster].spells.filter(s => s !== 'lateBlight');
 
+                logAction(`${cap(caster)} cast Late Blight on ${cap(opponent)}, destroying their ${CROPS[cropType]?.name || cropType}`);
                 setGameState(newState);
 
                 // Close Late Blight selection chart after removing a crop
@@ -4290,6 +4371,7 @@ if (selectingTeleport) {
                     playSfxFileTail('spellcrafted', 3, { volume: 0.75 });
                     newState.players[player].position = space;
                     newState.players[player].inAbode = (space === ABODES[player]);
+                    logAction(`${cap(player)} teleported from ${fromPos} to ${space}`);
 
                     // If you land on an uncollected crop, you collect it (or get Pick/Leave if already full).
                     if (newState.crops[space] && !newState.crops[space].collected) {
@@ -6368,14 +6450,14 @@ return (
                 }}
             />
             
-            {/* HP damage markers (20px per damage) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-36px, 159px)' : 'none'}}>
+            {/* HP damage markers (13px per damage, matching the marker's own 14px height) -- the gold scroll-frame image, same slot the old glowing strip filled */}
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-28px, 159px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.yellow || 0) * 18.5 + 35}px`,
+                    top: `${(hpHits.yellow || 0) * 13 + 25}px`,
                     transform: 'translateX(17px)',
-                    height: '20px',
+                    height: '14px',
                     background: `url(${IMAGES.hpVmMarker})`,
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat'
@@ -6386,9 +6468,9 @@ return (
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.blue || 0) * 18.5 + 35}px`,
+                    top: `${(hpHits.blue || 0) * 13 + 25}px`,
                     transform: 'translateX(-10px)',
-                    height: '20px',
+                    height: '14px',
                     background: `url(${IMAGES.hpVmMarker})`,
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat'
@@ -6400,13 +6482,13 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(39px, 162px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, 162px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.purple || 0) * 18.5 + 35}px`,
+                        top: `${(hpHits.purple || 0) * 13 + 25}px`,
                         transform: 'translateX(-10px)',
-                        height: '20px',
+                        height: '14px',
                         background: `url(${IMAGES.hpVmMarker})`,
                         backgroundSize: '100% 100%',
                         backgroundRepeat: 'no-repeat'
@@ -6423,9 +6505,9 @@ return (
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.teal || 0) * 18.5 + 35}px`,
+                        top: `${(hpHits.teal || 0) * 13 + 25}px`,
                         transform: 'translateX(17px)',
-                        height: '20px',
+                        height: '14px',
                         background: `url(${IMAGES.hpVmMarker})`,
                         backgroundSize: '100% 100%',
                         backgroundRepeat: 'no-repeat'
@@ -7293,6 +7375,44 @@ return (
                 </div>
             )}
 
+            {/* Action log -- hold L to reveal. "Who did what to whom", crafts/casts/
+                teleports only, newest at the bottom. */}
+            {showActionLog && (
+                <div style={{
+                    position: 'fixed',
+                    top: '8%',
+                    left: '50%',
+                    transform: 'translateX(-50%)',
+                    width: 'min(520px, 86vw)',
+                    maxHeight: '70vh',
+                    overflowY: 'auto',
+                    background: 'rgba(10, 8, 6, 0.92)',
+                    border: '2px solid rgba(201, 162, 90, 0.8)',
+                    borderRadius: '10px',
+                    padding: '14px 18px',
+                    color: '#f0e6d2',
+                    fontFamily: 'inherit',
+                    fontSize: '15px',
+                    lineHeight: 1.5,
+                    zIndex: 999999,
+                    pointerEvents: 'none',
+                    boxShadow: '0 8px 30px rgba(0,0,0,0.6)'
+                }}>
+                    <div style={{ fontWeight: 'bold', marginBottom: '8px', textAlign: 'center', letterSpacing: '0.04em', color: '#e4c988' }}>
+                        ACTION LOG
+                    </div>
+                    {actionLog.length === 0 ? (
+                        <div style={{ opacity: 0.7, textAlign: 'center' }}>Nothing has happened yet.</div>
+                    ) : (
+                        actionLog.slice(-40).map((entry, i) => (
+                            <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(201,162,90,0.15)' }}>
+                                {entry.text}
+                            </div>
+                        ))
+                    )}
+                </div>
+            )}
+
             {showSpellChart && (
                 <SpellChartModal
                     open={showSpellChart}
@@ -7520,7 +7640,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
-                            nudge: is4PMode ? { x: 25, y: 110 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: 25, y: 140 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7530,7 +7650,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '41%',
                             width: (is3PMode || is4PMode) ? '5%' : '20%',
-                            nudge: is4PMode ? { x: -25, y: -105 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -25, y: -140 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7541,7 +7661,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '52%',
                             width: '5%',
-                            nudge: is4PMode ? { x: -25, y: 100 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -25, y: 130 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7553,7 +7673,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: '41%',
                             width: '5%',
-                            nudge: { x: 20, y: -105 },
+                            nudge: { x: 20, y: -140 },
                             zIndex: 3000
                         })}
 
@@ -7868,6 +7988,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                         <img
                             src={localPlayerKey === 'yellow' ? charSelected : (window._opponentCharSelected || IMAGES.yellowWizard)}
                             alt="Yellow wizard portrait"
+                            className={gameState.players.yellow.eliminated ? 'hw-portrait-eliminated' : ''}
                             style={{
                                 position: 'absolute',
                                 left: 'calc(3.5% - 65px)',
@@ -7886,7 +8007,34 @@ const renderGrid = (playerKey, spells, styleBase) => {
                         />
                         {/* Blue's portrait (like Purple's and, in 4-player, Teal's) is
                             baked directly into the background HUD art -- no floating
-                            portrait image needed here, unlike Yellow's. */}
+                            portrait image needed here, unlike Yellow's. So a defeated
+                            Blue/Purple/Teal can't be dimmed by filtering an <img>; instead
+                            an overlay rectangle darkens that same baked-art area, reusing
+                            PORTRAIT_CLICK_ANCHORS as the best-guess position (same anchor
+                            the Late Blight picker uses) -- nudge both together if needed. */}
+                        {(is3PMode || is4PMode) && ['purple', 'teal'].map(pk => {
+                            if (!gameState.players[pk] || !gameState.players[pk].eliminated) return null;
+                            const a = PORTRAIT_CLICK_ANCHORS[pk];
+                            if (!a) return null;
+                            return (
+                                <div key={`portrait-dim-${pk}`} className="hw-portrait-dim-overlay" style={{
+                                    position: 'absolute',
+                                    left: a.left, right: a.right, top: a.top,
+                                    width: a.width, height: a.height,
+                                    transform: a.transform,
+                                    zIndex: 5999,
+                                    borderRadius: '12px'
+                                }} />
+                            );
+                        })}
+                        {gameState.players.blue.eliminated && (
+                            <div className="hw-portrait-dim-overlay" style={{
+                                position: 'absolute',
+                                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%',
+                                transform: is4PMode ? PORTRAIT_CLICK_ANCHORS.blue.transform : 'none',
+                                zIndex: 5999, borderRadius: '12px'
+                            }} />
+                        )}
 
                         {/* Chat UI - Yellow Player */}
                         <div style={{
