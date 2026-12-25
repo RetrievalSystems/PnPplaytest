@@ -1538,9 +1538,9 @@ const WHEEL_ONCE_PER_ROUND = false;
             // is visible -- same iterative process as every other HUD element.
             const PORTRAIT_CLICK_ANCHORS = {
                 yellow: { left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(-17px, 94px)' : 'none' },
-                blue: { right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(25px, -70px)' : 'none' },
-                purple: { right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(25px, 147px)' : 'none' },
-                teal: { left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', transform: 'translate(-25px, -70px)' }
+                blue: { right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(75px, -70px)' : 'none' },
+                purple: { right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(75px, 147px)' : 'none' },
+                teal: { left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', transform: 'translate(-75px, -70px)' }
             };
 
 const [charSelected, setCharSelected] = useState(null);
@@ -3678,6 +3678,7 @@ switch(spellKey) {
                                 try { playAngryMobBurst(3000, 0, 0.35); } catch(e) {}
                                 const tgt = newState.currentPlayer.charAt(0).toUpperCase() + newState.currentPlayer.slice(1);
                                 setTempMessage(`Angry mob! target is ${tgt}`, 2400);
+                                logAction(`[Mob] Angry mob spawned, targeting ${tgt}`);
                             }
                         }
                         break;
@@ -3812,7 +3813,8 @@ switch(spellKey) {
                         occurrenceMessage = `${playerName} — nothing happens`;
                         break;
                 }
-                
+                if (occurrenceMessage) logAction(`[OW] ${occurrenceMessage}`);
+
                 if (window.syncAction && !window._syncingState) {
                     window.syncAction('occurrence_result', {
                         player: newState.currentPlayer,
@@ -4580,6 +4582,7 @@ if (selectingTeleport) {
                         window._mobAnimating = false; // Clear flag so mob can be removed
                         newState.angryMob = null;
                         console.log('🧟 Zombie attack abated the mob');
+                        logAction(`[Mob] ${cap(zombie.owner)}'s zombie attacked and abated the mob`);
                         newState.villagerMood = 1;
                         
                         // Sync mob abatement to opponent (force removal)
@@ -4619,6 +4622,7 @@ if (selectingTeleport) {
                             const oppName = targetKey.charAt(0).toUpperCase() + targetKey.slice(1);
                             setTempMessage(`Zombie attack negated — ${oppName} has protection.`, 2500);
                             triggerFx(oppPos, 'zombie');
+                            logAction(`${cap(zombie.owner)}'s zombie attacked ${oppName}, but they were protected`);
                             // Zombie survives when attack is negated by protection
                             setZombieAttackReady(null);
                             // Protection is NOT consumed - it lasts the full round regardless
@@ -4638,6 +4642,7 @@ if (selectingTeleport) {
                             const zOwnerName = zombie.owner.charAt(0).toUpperCase() + zombie.owner.slice(1);
                             const zTargetName = targetKey.charAt(0).toUpperCase() + targetKey.slice(1);
                             setTempMessage(`${zOwnerName}'s zombie attacks ${zTargetName} for 3 damage!`, 2500);
+                            logAction(`${zOwnerName}'s zombie attacked ${zTargetName} for 3 damage`);
                             if (newState.players[targetKey].hp <= 0) {
                                 const winner = markEliminatedCheckWinner(newState, targetKey);
                                 if (winner) declareWinner(winner, newState);
@@ -5053,6 +5058,7 @@ setTempMessage(`${player.charAt(0).toUpperCase() + player.slice(1)} — click yo
                 // the one sound/visual cue for "a wizard just went down" belongs here,
                 // not duplicated at each call site.
                 try { playSfxFile('wizardout', { volume: 0.85 }); } catch (e) {}
+                logAction(`${cap(deadKey)} was eliminated`);
 
                 // A dead wizard's zombie has nobody left to command -- it dies with
                 // them, regardless of which kill site this came from (spell, zombie
@@ -5081,6 +5087,7 @@ setTempMessage(`${player.charAt(0).toUpperCase() + player.slice(1)} — click yo
                         }
                     } catch (e) {}
                     try { window.setTimeout(() => setTempMessage('Mob has abated.', 2000), 520); } catch (e) {}
+                    logAction('[Mob] Mob abated — its target was eliminated');
                 }
 
                 const alive = aliveTurnOrder(state);
@@ -5168,6 +5175,7 @@ let travel = [];
 // If the mob was frozen, it simply doesn't move this turn (villager mood still ticks down).
 if (newState.angryMob.frozenTurns && newState.angryMob.frozenTurns > 0) {
     newState.angryMob.frozenTurns = Math.max(0, (newState.angryMob.frozenTurns || 0) - 1);
+    logAction('[Mob] Mob is frozen and does not move this turn');
 } else if (newState.angryMob.position === targetPos && !newState.players[player].inAbode) {
     // The target is already standing exactly where the mob is -- e.g. the mob
     // just spawned under them, or they walked onto its square themselves
@@ -5265,9 +5273,10 @@ if (travel.length > 0) {
 
     if (mobEnd === targetPos && !newState.players[player].inAbode) {
         const tgtName = player.charAt(0).toUpperCase() + player.slice(1);
-        
+
         // DON'T update position here - animation useEffect will move mob to target
         // newState.angryMob.position = mobEnd;
+        logAction(`[Mob] Mob caught ${tgtName}`);
         
         // Build retreat path back to 6F
         const retreatGoal = '6F';
@@ -5354,14 +5363,16 @@ if (travel.length > 0) {
             }, approachMs + 800 + retreatMs + 120);
 
             window.setTimeout(() => setTempMessage('Mob has abated.', 2000), approachMs + 520);
+            logAction(`[Mob] Mob caught ${tgtName}, but they were protected — mob abated, no damage`);
         } else {
             // Unprotected: deal damage, then retreat
             // Wait for mob to reach target before showing attack
             window.setTimeout(() => {
                 triggerFx(targetPos, 'mob');
             }, approachMs);
-            
+
             newState.players[player].hp -= 3;
+            logAction(`[Mob] Mob caught ${tgtName}, dealing 3 damage`);
             
             // Keep the mob alive during retreat - set position to mobEnd
             newState.angryMob = { ...newState.angryMob, position: mobEnd, retreating: true, vanishing: false };
@@ -5429,6 +5440,8 @@ if (travel.length > 0) {
 
             window.setTimeout(() => setTempMessage('Mob has abated.', 2000), approachMs + 520);
         }
+    } else {
+        logAction(`[Mob] Mob advanced toward ${cap(player)}`);
     }
                     }
 
@@ -5440,6 +5453,7 @@ if (travel.length > 0) {
                             newState.angryMob = null;
                             newState.villagerMood = 1;
                             window.setTimeout(() => setTempMessage('Mob has abated.', 2000), 520);
+                            logAction('[Mob] Mob lost the chase and abated');
                         }
                     }
                 }
@@ -6451,7 +6465,7 @@ return (
             />
             
             {/* HP damage markers (13px per damage, matching the marker's own 14px height) -- the gold scroll-frame image, same slot the old glowing strip filled */}
-            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-28px, 159px)' : 'none'}}>
+            <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-28px, 177px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6464,7 +6478,7 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, -75px)' : 'none'}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, -57px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
@@ -6482,7 +6496,7 @@ return (
                    placement will likely need a nudge once we can see it rendered
                    against the real HUD3P.jpg artwork. */
                 <div style={{ position: 'absolute',
-                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, 162px)' : 'none'}}>
+                    right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, 180px)' : 'none'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -6501,7 +6515,7 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-28px, -75px)'}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-28px, -57px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
@@ -8001,7 +8015,14 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
                                 pointerEvents: 'none',
                                 zIndex: 5999,
-                                transform: is4PMode ? 'translate(-4px, 170px)' : 'none'
+                                // Base HUD-position nudge always applies; when eliminated (dimmed
+                                // via .hw-portrait-eliminated), an additional 50px left shift is
+                                // layered on top -- per Chris, the darkened death portrait sits
+                                // too far right compared to where the dim should land.
+                                transform: [
+                                    is4PMode ? 'translate(-4px, 170px)' : '',
+                                    gameState.players.yellow.eliminated ? 'translate(-50px, 0px)' : ''
+                                ].filter(Boolean).join(' ') || 'none'
                             }}
                             draggable="false"
                         />
