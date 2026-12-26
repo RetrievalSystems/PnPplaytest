@@ -1536,11 +1536,23 @@ const WHEEL_ONCE_PER_ROUND = false;
             // the real HUD art) as a stand-in for "their portrait's neighborhood."
             // Nudge these if they don't land on the actual portrait art once this
             // is visible -- same iterative process as every other HUD element.
+            // Per Chris: Blue's box (confirmed correct) is reused from the "click your
+            // portrait to end turn" hotspot below. That hotspot only ever
+            // differentiates Yellow vs. everyone else -- a 2-player-era fallback -- so
+            // it has no real Purple/Teal position of its own to copy. Since the 4-player
+            // HUD is laid out as a symmetric 2x2 grid (Yellow top-left/Blue top-right
+            // over Teal bottom-left/Purple bottom-right -- same pairing the HP markers
+            // were built around: "Purple directly under Blue's", "Teal directly under
+            // Yellow's"), Purple and Teal are derived by mirroring: same left/right as
+            // their top-row partner, top shifted down by one row. The row height is the
+            // HP-marker box's own height (21.0%), which lives in the same #hud-stage
+            // percentage basis as this box. Nudge the +21% if it doesn't land exactly
+            // once seen rendered -- this is a calculated mirror, not a confirmed pixel.
             const PORTRAIT_CLICK_ANCHORS = {
-                yellow: { left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(-17px, 94px)' : 'none' },
-                blue: { right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(75px, -70px)' : 'none' },
-                purple: { right: '8.79%', top: '31.2%', width: '8.75%', height: '21.0%', transform: is4PMode ? 'translate(75px, 147px)' : 'none' },
-                teal: { left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', transform: 'translate(-75px, -70px)' }
+                yellow: { left: is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)', top: is4PMode ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
+                blue: { left: 'calc(83.1% + 100px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
+                purple: { left: 'calc(83.1% + 100px)', top: 'calc(25.2% + 30px)', width: '9.6%', height: '17.8%' },
+                teal: { left: 'calc(3.5% - 69px)', top: 'calc(29% + 315px)', width: '9.6%', height: '17.8%' }
             };
 
 const [charSelected, setCharSelected] = useState(null);
@@ -1813,22 +1825,23 @@ useEffect(() => {
             };
             window.logAction = logAction;
             window.setShowActionLog = setShowActionLog;
+            const actionLogScrollRef = useRef(null);
+            useEffect(() => {
+                if (!showActionLog) return;
+                const el = actionLogScrollRef.current;
+                if (el) el.scrollTop = el.scrollHeight;
+            }, [actionLog, showActionLog]);
             useEffect(() => {
                 const onLDown = (e) => {
                     if (e.key !== 'l' && e.key !== 'L') return;
+                    if (e.repeat) return; // ignore OS key-repeat while held
                     const tag = (e.target && e.target.tagName) || '';
                     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-                    setShowActionLog(true);
-                };
-                const onLUp = (e) => {
-                    if (e.key !== 'l' && e.key !== 'L') return;
-                    setShowActionLog(false);
+                    setShowActionLog(v => !v);
                 };
                 window.addEventListener('keydown', onLDown);
-                window.addEventListener('keyup', onLUp);
                 return () => {
                     window.removeEventListener('keydown', onLDown);
-                    window.removeEventListener('keyup', onLUp);
                 };
             }, []);
             const [hudMessage, setHudMessage] = useState('');
@@ -7227,9 +7240,9 @@ return (
 
                         {/* Late Blight target overlay -- a pulsing ring over each eligible
                             opponent's portrait area, per Chris: "click chosen opponent's
-                            portrait." The outer box is positioned exactly like that
-                            player's own HP marker (the one spot per player already
-                            pixel-tuned against the real HUD art); the ring itself is
+                            portrait." The outer box is positioned exactly like the "click
+                            your portrait to end turn" hotspot (confirmed already landing
+                            correctly) via PORTRAIT_CLICK_ANCHORS; the ring itself is
                             centered inside it. Nudge PORTRAIT_CLICK_ANCHORS if it doesn't
                             land on the real portrait art once this is visible. */}
                         {lateBlightTargeting && lateBlightTargeting.options && lateBlightTargeting.options.map((oppKey) => {
@@ -7389,8 +7402,10 @@ return (
                 </div>
             )}
 
-            {/* Action log -- hold L to reveal. "Who did what to whom", crafts/casts/
-                teleports only, newest at the bottom. */}
+            {/* Action log -- press L to toggle on/off (it can stay open while you play).
+                "Who did what to whom", crafts/casts/teleports/mob/OW only, newest at the
+                bottom; scrollable so earlier entries aren't lost, auto-scrolls to the
+                newest entry as they come in. */}
             {showActionLog && (
                 <div style={{
                     position: 'fixed',
@@ -7399,7 +7414,8 @@ return (
                     transform: 'translateX(-50%)',
                     width: 'min(520px, 86vw)',
                     maxHeight: '70vh',
-                    overflowY: 'auto',
+                    display: 'flex',
+                    flexDirection: 'column',
                     background: 'rgba(10, 8, 6, 0.92)',
                     border: '2px solid rgba(201, 162, 90, 0.8)',
                     borderRadius: '10px',
@@ -7409,21 +7425,23 @@ return (
                     fontSize: '15px',
                     lineHeight: 1.5,
                     zIndex: 999999,
-                    pointerEvents: 'none',
+                    pointerEvents: 'auto',
                     boxShadow: '0 8px 30px rgba(0,0,0,0.6)'
                 }}>
-                    <div style={{ fontWeight: 'bold', marginBottom: '8px', textAlign: 'center', letterSpacing: '0.04em', color: '#e4c988' }}>
-                        ACTION LOG
+                    <div style={{ fontWeight: 'bold', marginBottom: '8px', textAlign: 'center', letterSpacing: '0.04em', color: '#e4c988', flexShrink: 0 }}>
+                        ACTION LOG <span style={{ fontWeight: 'normal', opacity: 0.6, fontSize: '12px' }}>(press L to hide)</span>
                     </div>
-                    {actionLog.length === 0 ? (
-                        <div style={{ opacity: 0.7, textAlign: 'center' }}>Nothing has happened yet.</div>
-                    ) : (
-                        actionLog.slice(-40).map((entry, i) => (
-                            <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(201,162,90,0.15)' }}>
-                                {entry.text}
-                            </div>
-                        ))
-                    )}
+                    <div ref={actionLogScrollRef} style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}>
+                        {actionLog.length === 0 ? (
+                            <div style={{ opacity: 0.7, textAlign: 'center' }}>Nothing has happened yet.</div>
+                        ) : (
+                            actionLog.map((entry, i) => (
+                                <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(201,162,90,0.15)' }}>
+                                    {entry.text}
+                                </div>
+                            ))
+                        )}
+                    </div>
                 </div>
             )}
 
@@ -8005,8 +8023,15 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             className={gameState.players.yellow.eliminated ? 'hw-portrait-eliminated' : ''}
                             style={{
                                 position: 'absolute',
-                                left: 'calc(3.5% - 65px)',
-                                top: is4PMode ? 'calc(8% - 5px + 150px)' : 'calc(8% - 5px)',
+                                // Per Chris: when eliminated, land on the exact same box as the
+                                // "click your portrait to end turn" hotspot (confirmed correct) --
+                                // not the live-portrait position used while still in the game.
+                                left: gameState.players.yellow.eliminated
+                                    ? (is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)')
+                                    : 'calc(3.5% - 65px)',
+                                top: gameState.players.yellow.eliminated
+                                    ? (is4PMode ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)')
+                                    : (is4PMode ? 'calc(8% - 5px + 150px)' : 'calc(8% - 5px)'),
                                 width: '12.075%',
                                 height: 'auto',
                                 aspectRatio: '1',
@@ -8015,25 +8040,18 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 filter: 'drop-shadow(0 4px 12px rgba(0,0,0,0.6))',
                                 pointerEvents: 'none',
                                 zIndex: 5999,
-                                // Base HUD-position nudge always applies; when eliminated (dimmed
-                                // via .hw-portrait-eliminated), an additional 50px left shift is
-                                // layered on top -- per Chris, the darkened death portrait sits
-                                // too far right compared to where the dim should land.
-                                transform: [
-                                    is4PMode ? 'translate(-4px, 170px)' : '',
-                                    gameState.players.yellow.eliminated ? 'translate(-50px, 0px)' : ''
-                                ].filter(Boolean).join(' ') || 'none'
+                                transform: gameState.players.yellow.eliminated ? 'none' : (is4PMode ? 'translate(-4px, 170px)' : 'none')
                             }}
                             draggable="false"
                         />
-                        {/* Blue's portrait (like Purple's and, in 4-player, Teal's) is
-                            baked directly into the background HUD art -- no floating
-                            portrait image needed here, unlike Yellow's. So a defeated
-                            Blue/Purple/Teal can't be dimmed by filtering an <img>; instead
-                            an overlay rectangle darkens that same baked-art area, reusing
-                            PORTRAIT_CLICK_ANCHORS as the best-guess position (same anchor
-                            the Late Blight picker uses) -- nudge both together if needed. */}
-                        {(is3PMode || is4PMode) && ['purple', 'teal'].map(pk => {
+                        {/* Blue/Purple/Teal's portraits are baked directly into the background
+                            HUD art -- no floating portrait image needed here, unlike Yellow's.
+                            So a defeated Blue/Purple/Teal can't be dimmed by filtering an <img>;
+                            instead an overlay rectangle darkens that same baked-art area, using
+                            PORTRAIT_CLICK_ANCHORS -- per Chris, the same box as the "click your
+                            portrait to end turn" hotspot (confirmed correct there already). */}
+                        {['blue', 'purple', 'teal'].map(pk => {
+                            if ((pk === 'purple' || pk === 'teal') && !is3PMode && !is4PMode) return null;
                             if (!gameState.players[pk] || !gameState.players[pk].eliminated) return null;
                             const a = PORTRAIT_CLICK_ANCHORS[pk];
                             if (!a) return null;
@@ -8048,14 +8066,6 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 }} />
                             );
                         })}
-                        {gameState.players.blue.eliminated && (
-                            <div className="hw-portrait-dim-overlay" style={{
-                                position: 'absolute',
-                                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%',
-                                transform: is4PMode ? PORTRAIT_CLICK_ANCHORS.blue.transform : 'none',
-                                zIndex: 5999, borderRadius: '12px'
-                            }} />
-                        )}
 
                         {/* Chat UI - Yellow Player */}
                         <div style={{
