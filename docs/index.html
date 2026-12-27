@@ -4411,21 +4411,46 @@ if (selectingTeleport) {
 
                     // Consume the teleport spell
                     newState.players[player].spells = newState.players[player].spells.filter(s => s !== 'teleport');
+
+                    // Per Chris: teleporting into your own abode ends your move phase right
+                    // there, regardless of unused allotted steps -- you can still craft
+                    // (abode rules are unchanged), you just can't also leave and move
+                    // elsewhere this same turn. This mirrors exactly what normal movement
+                    // into the abode already does (hasMovedThisTurn + craftAvailable +
+                    // auto-open the chart) instead of the old behavior of ending the WHOLE
+                    // turn outright, which skipped the crafting phase entirely.
+                    if (newState.players[player].inAbode) {
+                        newState.hasMovedThisTurn = true;
+                        newState.players[player].craftAvailable = true;
+                        newState.players[player].craftedThisTurn = false;
+                        if (player === localPlayerKey) {
+                            const inv = newState.players[player].inventory || {};
+                            const canCraftAny = Object.values(SPELLS).some(sp => sp.ingredients.every(ing => (inv[ing] || 0) >= 1));
+                            if (canCraftAny) {
+                                window.setTimeout(() => {
+                                    try {
+                                        setSpellChartMode('view');
+                                        setPickRemaining(0);
+                                        setChartTargetPlayer(null);
+                                        setShowSpellChart(true);
+                                        setCraftingFromChart(true);
+                                        playSfxFile('crafting', { volume: 0.55, loop: true });
+                                    } catch(e) {}
+                                }, 400);
+                            }
+                        }
+                        setTempMessage(`${cap(player)} — click your portrait to end turn`, 1600);
+                    }
+
                     setGameState(newState);
                     setSelectingTeleport(false);
-                    
+
                     // Clear movement state so player can move from new location (if they haven't moved yet and aren't in abode)
                     setSelectedSpace(null);
                     setValidMoves([]);
-                    
-                    // If teleported into abode, turn ends immediately
-                    if (newState.players[player].inAbode) {
-                        window.setTimeout(() => {
-                            try { endTurnByPortrait(); } catch(e) {}
-                        }, 200);
-                    }
+
                     // If not in abode and haven't moved yet, show move options from new position
-                    else if (!newState.hasMovedThisTurn) {
+                    if (!newState.players[player].inAbode && !newState.hasMovedThisTurn) {
                         window.setTimeout(() => {
                             autoShowCurrentMoves(newState, maxMoveDistanceRef.current || 3);
                         }, 100);
@@ -5831,6 +5856,7 @@ if (travel.length > 0) {
                 try { playSfxFileTail('spellcrafted', 3, { volume: 0.75 }); } catch (e) {}
                 newState.players[player].position = space;
                 newState.players[player].inAbode = (space === ABODES[player]);
+                logAction(`${cap(player)} teleported from ${fromPos} to ${space}`);
 
                 if (newState.crops[space] && !newState.crops[space].collected) {
                     const crop = newState.crops[space].type;
@@ -5846,11 +5872,21 @@ if (travel.length > 0) {
                 }
 
                 newState.players[player].spells = newState.players[player].spells.filter(s => s !== 'teleport');
+
+                // Per Chris: teleporting into your own abode ends the move phase right
+                // there (you keep crafting, you just can't also leave and move elsewhere
+                // this turn) -- it does NOT end the whole turn outright, which used to
+                // skip the AI's own crafting phase entirely. Setting hasMovedThisTurn here
+                // (mirroring normal movement into the abode) is enough: the AI driver's
+                // own PHASE 5 already crafts whenever `me.inAbode` once it ticks again.
+                if (newState.players[player].inAbode) {
+                    newState.hasMovedThisTurn = true;
+                    newState.players[player].craftAvailable = true;
+                    newState.players[player].craftedThisTurn = false;
+                }
+
                 setGameState(newState);
 
-                if (newState.players[player].inAbode) {
-                    window.setTimeout(() => { try { endTurnByPortrait(); } catch (e) {} }, 200);
-                }
                 if (window.syncAction && !window._syncingState) {
                     try { window.syncAction('teleport', { player, from: fromPos, to: space }); } catch (e) {}
                 }
