@@ -1537,22 +1537,17 @@ const WHEEL_ONCE_PER_ROUND = false;
             // Nudge these if they don't land on the actual portrait art once this
             // is visible -- same iterative process as every other HUD element.
             // Per Chris: Blue's box (confirmed correct) is reused from the "click your
-            // portrait to end turn" hotspot below. That hotspot only ever
-            // differentiates Yellow vs. everyone else -- a 2-player-era fallback -- so
-            // it has no real Purple/Teal position of its own to copy. Since the 4-player
-            // HUD is laid out as a symmetric 2x2 grid (Yellow top-left/Blue top-right
-            // over Teal bottom-left/Purple bottom-right -- same pairing the HP markers
-            // were built around: "Purple directly under Blue's", "Teal directly under
-            // Yellow's"), Purple and Teal are derived by mirroring: same left/right as
-            // their top-row partner, top shifted down by one row. The row height is the
-            // HP-marker box's own height (21.0%), which lives in the same #hud-stage
-            // percentage basis as this box. Nudge the +21% if it doesn't land exactly
-            // once seen rendered -- this is a calculated mirror, not a confirmed pixel.
+            // portrait to end turn" hotspot below. Purple and Teal started as a
+            // calculated mirror off Blue/Yellow, then Chris corrected both from the
+            // real rendered HUD: Purple needed to come down further (+150px) and be
+            // about a third slimmer than the others; Teal isn't under Yellow at all --
+            // it sits opposite Blue (same top/height as Blue's box, just over on the
+            // left side), nudged +10px right from its old mirrored left.
             const PORTRAIT_CLICK_ANCHORS = {
                 yellow: { left: is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)', top: is4PMode ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
                 blue: { left: 'calc(83.1% + 100px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
-                purple: { left: 'calc(83.1% + 100px)', top: 'calc(25.2% + 30px)', width: '9.6%', height: '17.8%' },
-                teal: { left: 'calc(3.5% - 69px)', top: 'calc(29% + 315px)', width: '9.6%', height: '17.8%' }
+                purple: { left: 'calc(83.1% + 100px)', top: 'calc(25.2% + 180px)', width: '6.4%', height: '17.8%' },
+                teal: { left: 'calc(3.5% - 59px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' }
             };
 
 const [charSelected, setCharSelected] = useState(null);
@@ -1766,6 +1761,39 @@ useEffect(() => {
             const [showWinOverlay, setShowWinOverlay] = useState(false);
             const [hpHits, setHpHits] = useState({ yellow: 0, blue: 0, purple: 0, teal: 0 });
             const lastHpRef = useRef({ yellow: 9, blue: 9, purple: 9, teal: 9 });
+
+            // Villager Mood (VM) marker's own rendered pixel height -- measured live off
+            // the element itself so each mood level steps by exactly the marker's own
+            // size (per Chris) instead of a guessed constant. Uses a ref CALLBACK (not a
+            // ref object + mount-only effect) because this div only exists once the main
+            // HUD screen is showing -- a []-deps effect declared up here would have
+            // already fired (and found the ref empty) during an earlier screen, before
+            // the HUD (and this div) ever mounted. The callback re-fires on every render
+            // the div is present for, which also keeps it correct across window resizes.
+            const vmMarkerElRef = useRef(null);
+            const vmMarkerRoRef = useRef(null);
+            const [vmMarkerStepPx, setVmMarkerStepPx] = useState(12);
+            const vmMarkerRefCallback = (el) => {
+                vmMarkerElRef.current = el;
+                if (vmMarkerRoRef.current) {
+                    try { vmMarkerRoRef.current.disconnect(); } catch (e) {}
+                    vmMarkerRoRef.current = null;
+                }
+                if (!el) return;
+                const r = el.getBoundingClientRect();
+                if (r.height > 0 && r.height !== vmMarkerStepPx) setVmMarkerStepPx(r.height);
+                try {
+                    // Use getBoundingClientRect (not contentRect) on every firing so the
+                    // measurement always includes the marker's own scale() transform,
+                    // matching the very first read above.
+                    const ro = new ResizeObserver(() => {
+                        const h = el.getBoundingClientRect().height;
+                        if (h > 0) setVmMarkerStepPx(h);
+                    });
+                    ro.observe(el);
+                    vmMarkerRoRef.current = ro;
+                } catch (e) {}
+            };
 
             // Chat system
             const [chatMessages, setChatMessages] = useState({ yellow: [], blue: [] });
@@ -4151,8 +4179,19 @@ setPickRemaining(count);
 }
 }
 
-                // New turn will auto-spin occurrence (see useEffect below)
-                setWheelSpunThisTurn(false);
+                // New turn will auto-spin occurrence (see useEffect below). DOUBLE-OW FIX:
+                // this used to also reset wheelSpunThisTurn right here, redundant with the
+                // reset endTurnFromSnapshot already does itself once the next player is
+                // actually set. Doing it twice -- once here with gameState.currentPlayer
+                // still the OUTGOING player, and again a beat later inside
+                // endTurnFromSnapshot once it's the incoming player -- caused the
+                // auto-spin useEffect to fire twice in a row, each scheduling its own
+                // independent spinOccurrenceWheel() call; both landed against whoever the
+                // current player had become by the time they actually fired, handing that
+                // player two separate, different occurrence results in the same turn (seen
+                // in testing as e.g. "Purple got Bloom" immediately followed by "Purple --
+                // nothing happens"). Leaving this to endTurnFromSnapshot's own single reset
+                // fixes it.
                 endTurnFromSnapshot(snap);
 
                 setSelectedSpace(null);
@@ -6513,12 +6552,16 @@ return (
                 }}
             />
             
-            {/* HP damage markers (13px per damage, matching the marker's own 14px height) -- the gold scroll-frame image, same slot the old glowing strip filled */}
+            {/* HP damage markers -- the gold scroll-frame image, same slot the old glowing
+                strip filled. 9 increments span from hits=0 (top, full HP) to hits=9 (dead);
+                per Chris, the bottom end was 20px too low, so the full excursion over those
+                9 steps is now 97px (was 117px = 9*13) -- i.e. ~10.78px per hit -- while the
+                top anchor (+25px base) is unchanged. */}
             <div style={{ position: 'absolute', left: '8.15%', top: is4PMode ? '31.2%' : '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(-28px, 177px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.yellow || 0) * 13 + 25}px`,
+                    top: `${(hpHits.yellow || 0) * (97 / 9) + 25}px`,
                     transform: 'translateX(17px)',
                     height: '14px',
                     background: `url(${IMAGES.hpVmMarker})`,
@@ -6527,11 +6570,11 @@ return (
                 }} />
             </div>
             <div style={{ position: 'absolute',
-                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, -57px)' : 'none'}}>
+                right: '8.79%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: is4PMode ? 'translate(31px, -62px)' : 'none'}}>
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.blue || 0) * 13 + 25}px`,
+                    top: `${(hpHits.blue || 0) * (97 / 9) + 25}px`,
                     transform: 'translateX(-10px)',
                     height: '14px',
                     background: `url(${IMAGES.hpVmMarker})`,
@@ -6549,7 +6592,7 @@ return (
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.purple || 0) * 13 + 25}px`,
+                        top: `${(hpHits.purple || 0) * (97 / 9) + 25}px`,
                         transform: 'translateX(-10px)',
                         height: '14px',
                         background: `url(${IMAGES.hpVmMarker})`,
@@ -6564,11 +6607,11 @@ return (
                    was before HUD3P.jpg existed. Will need a nudge once HUD4P.jpg
                    is in and we can see it rendered for real. */
                 <div style={{ position: 'absolute',
-                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-28px, -57px)'}}>
+                    left: '8.15%', top: '10.2%', width: '8.75%', height: '21.0%', pointerEvents: 'none', zIndex: 1500, transform: 'translate(-28px, -62px)'}}>
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.teal || 0) * 13 + 25}px`,
+                        top: `${(hpHits.teal || 0) * (97 / 9) + 25}px`,
                         transform: 'translateX(17px)',
                         height: '14px',
                         background: `url(${IMAGES.hpVmMarker})`,
@@ -7388,37 +7431,44 @@ return (
                         })}
                         </div>
 
-                        {/* Villager Mood (VM) highlight bar - pinned to board */}
+                        {/* Villager Mood (VM) highlight bar - pinned to board. Per Chris: the
+                            whole bar moved up 20px, and each mood level now steps by the
+                            marker's own rendered size (vmMarkerStepPx, measured live off the
+                            element itself) instead of a fixed guessed px amount -- so it
+                            advances one marker-height down per rising mood level, and comes
+                            back up the same amount per level when the mood abates. */}
                         {(() => {
                             try {
                                 const moodRaw = (gameState && typeof gameState.villagerMood !== 'undefined') ? gameState.villagerMood : 1;
                                 const mood = Math.max(1, Math.min(5, Number(moodRaw) || 1)); // 1..5
                                 const barH = 0.07;
-                                const stepPx = 12;
+                                const stepPx = vmMarkerStepPx;
                                 const topPx = (mood - 1) * stepPx;
                                 return (
                                     <div style={{
                                         position: 'absolute',
                                         left: 'calc(9% - 93px)',
-                                        top: 'calc(80% - 200px)',
+                                        top: 'calc(80% - 220px)',
                                         width: '60%',
                                         height: '30%',
                                         zIndex: 5200,
                                         pointerEvents: 'none'
                                     }}>
-                                        <div style={{
-                                            position: 'absolute',
-                                            left: '46%',
-                                            right: '35%',
-                                            top: `${topPx + 41}px`,
-                                            height: `${barH * 100}%`,
-                                            background: `url(${IMAGES.hpVmMarker})`,
-                                            backgroundSize: '100% 100%',
-                                            backgroundRepeat: 'no-repeat',
-                                            transform: 'translate(-35px, 35px) scale(1.3333)', /* W10 more + ~1/3 bigger, S20+W10 further */
-                                            zIndex: 2,
-                                            transition: 'top 420ms ease'
-                                        }} />
+                                        <div
+                                            ref={vmMarkerRefCallback}
+                                            style={{
+                                                position: 'absolute',
+                                                left: '46%',
+                                                right: '35%',
+                                                top: `${topPx + 41}px`,
+                                                height: `${barH * 100}%`,
+                                                background: `url(${IMAGES.hpVmMarker})`,
+                                                backgroundSize: '100% 100%',
+                                                backgroundRepeat: 'no-repeat',
+                                                transform: 'translate(-35px, 35px) scale(1.3333)', /* W10 more + ~1/3 bigger, S20+W10 further */
+                                                zIndex: 2,
+                                                transition: 'top 420ms ease'
+                                            }} />
                                     </div>
                                 );
                             } catch (e) {
