@@ -2956,6 +2956,42 @@ useEffect(() => {
                 return Array.from(new Set(out)).filter(s => VALID_SPACES.includes(s));
             };
 
+            // True board-graph distance between two spaces, walked over the same
+            // adjacency movement itself uses (mode:'mob' so EVERY abode -- not just
+            // other players' -- is purely a skip-over corner, never a stop or a node
+            // of its own). Per Chris: Fiery Blast and Death's Breath range checks were
+            // using getDistance's raw |row diff| + |col diff| coordinate math instead,
+            // which overcounts by 1 any time the straight line between caster and
+            // target cuts across a corner an abode occupies -- that corner isn't a
+            // real space (abodes aren't in VALID_SPACES, and movement already skips
+            // straight over them), so it should never add a step to a range check
+            // either. Used only for the actual hit/range gates below -- the many
+            // other getDistance call sites (AI positioning scores, tiebreakers, mob/
+            // zombie targeting) are untouched, since those are approximate movement
+            // heuristics, not rules gates, and weren't reported as wrong.
+            const getTrueDistance = (from, to) => {
+                if (from === to) return 0;
+                const visited = new Set([from]);
+                let frontier = [from];
+                let dist = 0;
+                while (frontier.length) {
+                    dist++;
+                    const next = [];
+                    for (const s of frontier) {
+                        for (const n of getAdjacentSpaces(s, { mode: 'mob' })) {
+                            if (n === to) return dist;
+                            if (!visited.has(n)) {
+                                visited.add(n);
+                                next.push(n);
+                            }
+                        }
+                    }
+                    frontier = next;
+                    if (dist > 40) return 999; // safety net -- should never be reached on this board
+                }
+                return 999;
+            };
+
             const getValidMoves = (from, maxDist, opts = {}) => {
                 const queue = [{pos: from, dist: 0}];
                 const visited = new Set([from]);
@@ -3241,13 +3277,13 @@ switch(spellKey) {
                         // despite the spell's own description saying it hits everyone
                         // adjacent -- that mismatch is the bug being fixed here.
                         const hittableOpponents = livingOpponents.filter(oppKey =>
-                            (getDistance(from, newState.players[oppKey].position) <= 1) &&
+                            (getTrueDistance(from, newState.players[oppKey].position) <= 1) &&
                             !newState.players[oppKey].protected &&
                             !newState.players[oppKey].inAbode);
                         const oppOk = hittableOpponents.length > 0;
 
                         const mobPos = newState.angryMob?.position;
-                        const mobOk = !!(mobPos && getDistance(from, mobPos) <= 1 && !newState.angryMob?.retreating);
+                        const mobOk = !!(mobPos && getTrueDistance(from, mobPos) <= 1 && !newState.angryMob?.retreating);
 
                         if (!oppOk && !mobOk) {
                             setTempMessage("Death’s Breath cannot be cast — no valid targets.", 1800);
@@ -3333,19 +3369,19 @@ switch(spellKey) {
                         // Every living opponent within range counts as its own hit --
                         // in 3-player this can be both of them at once, not just one.
                         const hittableOpponents = livingOpponents.filter(oppKey =>
-                            (getDistance(from, newState.players[oppKey].position) <= 3) &&
+                            (getTrueDistance(from, newState.players[oppKey].position) <= 3) &&
                             !newState.players[oppKey].protected &&
                             !newState.players[oppKey].inAbode);
                         const oppOk = hittableOpponents.length > 0;
 
                         const mobPos = newState.angryMob?.position;
-                        const mobOk = !!(mobPos && getDistance(from, mobPos) <= 3 && !newState.angryMob?.retreating);
+                        const mobOk = !!(mobPos && getTrueDistance(from, mobPos) <= 3 && !newState.angryMob?.retreating);
 
                         console.log('🔥 Fiery Blast checks:', {
                             from,
                             hittableOpponents,
                             mobPos,
-                            distance: mobPos ? getDistance(from, mobPos) : 'N/A',
+                            distance: mobPos ? getTrueDistance(from, mobPos) : 'N/A',
                             mobOk,
                             mobExists: !!newState.angryMob,
                             mobRetreating: newState.angryMob?.retreating
@@ -3563,8 +3599,19 @@ switch(spellKey) {
                 // Frozen players cannot cast any spells this turn.
                 if (p.frozen) return false;
 
-                // Teleport requires no special conditions (but respects the justCrafted check above)
-                if (spellKey === 'teleport') return true;
+                // Teleport has no extra condition outside the abode (the justCrafted check
+                // above already covers "can't use the same turn it's crafted") -- but once
+                // you're IN your own abode and have already used up this turn's move phase
+                // (hasMovedThisTurn), you can't leave again, whether on foot or by Teleport.
+                // That's true whether you walked into the abode (which itself ends the move
+                // phase) or teleported in earlier this same turn. Per Chris: "...they can
+                // craft spells, but cannot leave abode again in that same turn" -- this was
+                // only being enforced against normal movement before, leaving Teleport as a
+                // loophole to craft/hold a Teleport and zip back out regardless. The intended
+                // "Teleport away to approach/flee, then still make a normal move afterward"
+                // case is untouched, since hasMovedThisTurn is still false at the moment
+                // that Teleport gets cast there.
+                if (spellKey === 'teleport') return !(p.inAbode && gameState.hasMovedThisTurn);
 
                 // Heal / Late Bloom / Late Blight can be used (already passed justCrafted check if applicable)
                 if (spellKey === 'heal' || spellKey === 'lateBloom' || spellKey === 'lateBlight') return true;
@@ -3588,9 +3635,9 @@ switch(spellKey) {
                 if (spellKey === 'deathsBreath') {
                     if (p.inAbode) return false;
                     const oppOk = livingOthers.some(opp =>
-                        getDistance(p.position, gameState.players[opp].position) <= 1 &&
+                        getTrueDistance(p.position, gameState.players[opp].position) <= 1 &&
                         !gameState.players[opp].protected && !gameState.players[opp].inAbode);
-                    const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
+                    const mobDist = gameState.angryMob ? getTrueDistance(p.position, gameState.angryMob.position) : 999;
                     // A retreating/vanishing mob can't actually be abated by Death's Breath
                     // (see the deathsBreath case below) -- this must agree with that, or the
                     // card lights up (and lets the player "cast" against a mob that's already
@@ -3604,9 +3651,9 @@ switch(spellKey) {
                 if (spellKey === 'fieryBlast') {
                     if (p.inAbode) return false;
                     const oppOk = livingOthers.some(opp =>
-                        getDistance(p.position, gameState.players[opp].position) <= 3 &&
+                        getTrueDistance(p.position, gameState.players[opp].position) <= 3 &&
                         !gameState.players[opp].protected && !gameState.players[opp].inAbode);
-                    const mobDist = gameState.angryMob ? getDistance(p.position, gameState.angryMob.position) : 999;
+                    const mobDist = gameState.angryMob ? getTrueDistance(p.position, gameState.angryMob.position) : 999;
                     // Same agreement with the fieryBlast case's own retreating check as above.
                     const mobOk = !!(gameState.angryMob && !gameState.angryMob.retreating && (mobDist <= 3));
                     const result = oppOk || mobOk;
@@ -4408,14 +4455,17 @@ if (selectingTeleport) {
                     const newState = {...gameState};
                     const player = newState.currentPlayer;
 
-                    // Safety net: a spell crafted this turn (other than Heal/Late Bloom/
-                    // Late Blight) can't be used until the caster's next turn. The spell
-                    // card click already checks this before entering teleport-select mode,
-                    // but re-check here too since this is the step that actually moves the
-                    // player -- it should never fire on a just-crafted teleport.
+                    // Safety net: canUseSpellNow also blocks a spell crafted this turn (other
+                    // than Heal/Late Bloom/Late Blight) until the caster's next turn, AND
+                    // blocks leaving the abode by Teleport once this turn's move phase has
+                    // already ended (hasMovedThisTurn). The spell card click already checks
+                    // both before entering teleport-select mode, but re-check here too since
+                    // this is the step that actually moves the player.
                     if (!canUseSpellNow(player, 'teleport')) {
                         setSelectingTeleport(false);
-                        setTempMessage("That spell was just crafted -- it can be used starting next turn.", 2200);
+                        setTempMessage(newState.players[player].inAbode
+                            ? "You've already used your move this turn -- can't leave the abode again until next turn."
+                            : "That spell was just crafted -- it can be used starting next turn.", 2200);
                         return;
                     }
 
@@ -4426,6 +4476,16 @@ if (selectingTeleport) {
                     newState.players[player].position = space;
                     newState.players[player].inAbode = (space === ABODES[player]);
                     logAction(`${cap(player)} teleported from ${fromPos} to ${space}`);
+
+                    // Consume the teleport spell -- moved ahead of the crop pick/leave check
+                    // below, which used to come first and could `return` early (landing on
+                    // an uncollected crop with that crop's inventory slot already full pauses
+                    // here for a Pick/Leave decision) before this line ever ran. That left
+                    // Teleport sitting in the caster's spells list, still shown as available,
+                    // any time the destination happened to have one of those already-maxed
+                    // crops on it -- the spell should always be used up the instant you
+                    // teleport, regardless of what's waiting on the square you land on.
+                    newState.players[player].spells = newState.players[player].spells.filter(s => s !== 'teleport');
 
                     // If you land on an uncollected crop, you collect it (or get Pick/Leave if already full).
                     if (newState.crops[space] && !newState.crops[space].collected) {
@@ -4447,9 +4507,6 @@ if (selectingTeleport) {
                             return;
                         }
                     }
-
-                    // Consume the teleport spell
-                    newState.players[player].spells = newState.players[player].spells.filter(s => s !== 'teleport');
 
                     // Per Chris: teleporting into your own abode ends your move phase right
                     // there, regardless of unused allotted steps -- you can still craft
@@ -6137,7 +6194,7 @@ if (travel.length > 0) {
                 // actually in range right now (castSpellAction resolves exactly which
                 // one(s) get hit when this fires).
                 const anyHittableWithin = (range) => views.some(({ view }) =>
-                    !view.protected && !view.inAbode && getDistance(blueP.position, view.position) <= range);
+                    !view.protected && !view.inAbode && getTrueDistance(blueP.position, view.position) <= range);
 
                 // Death's Breath now always auto-hits everyone in range (opponent AND
                 // the mob at once, if both are there) with no target-choice UI to get
@@ -9048,7 +9105,25 @@ if (data.type === 'move') {
     });
     // Set flag to prevent re-broadcasting
     window._syncingState = true;
-    
+
+    // SPELL-SYNC RACE FIX: spells and spellsCraftedThisTurn are only ever
+    // changed by a player's OWN actions (casting/crafting) -- an opponent's
+    // spell can hurt your hp, steal a crop, freeze you, etc, but it never adds
+    // to or removes from what's in YOUR spells list. That means, unlike hp or
+    // inventory, your own copy of these two fields is always at least as
+    // up-to-date as anything arriving over the wire -- a `game_state` message
+    // is built from the SENDER's snapshot of BOTH players, which can easily be
+    // a beat stale on "my opponent's" half (ie yours, from the sender's point
+    // of view) if it was captured just before your own cast/craft finished.
+    // Applying that stale half unconditionally (the old behavior) could pull
+    // your own already-removed spell right back into your list -- this is
+    // exactly how a just-cast Teleport was reappearing as still "available"
+    // (Chris's report). Fix: only ever accept the REMOTE player's half of
+    // these two fields; always keep your own half exactly as your own client
+    // already has it.
+    const localPlayerKey = (new URLSearchParams(window.location.search).get('role') || 'host') === 'host' ? 'yellow' : 'blue';
+    const remotePlayerKey = localPlayerKey === 'yellow' ? 'blue' : 'yellow';
+
     if (window.setGameState) {
       window.setGameState(prev => {
         if (!prev) return prev;
@@ -9111,21 +9186,20 @@ if (data.type === 'move') {
           };
         }
         
-        // Update spells
-        if (data.data.spells) {
+        // Update spells -- REMOTE player's half only (see SPELL-SYNC RACE FIX above);
+        // your own half is left exactly as-is, never overwritten by this message.
+        if (data.data.spells && data.data.spells[remotePlayerKey]) {
           updated.players = {
             ...updated.players,
-            yellow: { ...updated.players.yellow, spells: data.data.spells.yellow },
-            blue: { ...updated.players.blue, spells: data.data.spells.blue }
+            [remotePlayerKey]: { ...updated.players[remotePlayerKey], spells: data.data.spells[remotePlayerKey] }
           };
         }
-        
-        // Update spellsCraftedThisTurn
-        if (data.data.spellsCraftedThisTurn) {
+
+        // Update spellsCraftedThisTurn -- same remote-only rule as spells above.
+        if (data.data.spellsCraftedThisTurn && data.data.spellsCraftedThisTurn[remotePlayerKey]) {
           updated.players = {
             ...updated.players,
-            yellow: { ...updated.players.yellow, spellsCraftedThisTurn: data.data.spellsCraftedThisTurn.yellow || [] },
-            blue: { ...updated.players.blue, spellsCraftedThisTurn: data.data.spellsCraftedThisTurn.blue || [] }
+            [remotePlayerKey]: { ...updated.players[remotePlayerKey], spellsCraftedThisTurn: data.data.spellsCraftedThisTurn[remotePlayerKey] || [] }
           };
         }
         
