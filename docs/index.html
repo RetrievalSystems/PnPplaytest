@@ -1877,7 +1877,43 @@ useEffect(() => {
 
             
             const hudStageRef = useRef(null);
-            const [hudRect, setHudRect] = useState({ w: 0, h: 0 });
+            // Native pixel resolution of the HUD art itself (2048x1197) -- the fixed
+            // coordinate space everything inside #hud-stage-inner is laid out in. See
+            // the FIXED-CANVAS HUD SCALING FIX comment at #hud-stage-inner for why.
+            const HUD_ART_W = 2048, HUD_ART_H = 1197;
+            // Chris's follow-up report: after the drift fix above, components looked
+            // smaller than before at his normal window size. Reason: every raw "+Npx"
+            // nudge throughout the HUD (marker bar heights, spell-card offset tweaks,
+            // etc.) was originally tuned assuming NO scaling at all -- but now that
+            // they live inside hud-stage-inner, they all get multiplied by hudScale,
+            // which is always <=1 on a real window (2048 native px is wider than any
+            // real browser window). So those nudges now render smaller than they used
+            // to, even though percentage-based positions are completely unaffected
+            // (they cancel out against hudScale either way -- only raw px is hit).
+            // Fix: lay the design canvas out at a smaller virtual resolution (same
+            // aspect ratio) instead of the full art resolution, calibrated so hudScale
+            // comes out to exactly 1.0 -- i.e. raw-px nudges render at their original,
+            // un-scaled literal size -- at Chris's actual MacBook browser window
+            // (he measured window.innerWidth=1729, innerHeight=987). #hud-stage's own
+            // box-fit formula (unchanged) renders at 1688.7 x 987 at that window size,
+            // so that's the reference resolution below. Percentage-based layout and
+            // the single-shared-scale drift fix are both untouched either way -- only
+            // raw-px nudges are affected by this choice, and only this one constant
+            // needs to change if he reports a different "right" window size later.
+            const HUD_REFERENCE_VH = 987; // Chris's measured innerHeight at his normal window
+            const HUD_NATIVE_H = HUD_REFERENCE_VH;
+            const HUD_NATIVE_W = HUD_REFERENCE_VH * HUD_ART_W / HUD_ART_H;
+            // hudRect used to be hud-stage's own measured (and therefore zoom/resize-
+            // dependent) rendered size; resolveHudStyle() below uses it to turn
+            // percentage-based styles into px. Now that everything lives inside the
+            // fixed-size hud-stage-inner, that coordinate space never changes size, so
+            // this is just the constant native resolution -- no measuring needed.
+            const [hudRect] = useState({ w: HUD_NATIVE_W, h: HUD_NATIVE_H });
+            // The one number that DOES change with zoom/window size: how much to scale
+            // hud-stage-inner's fixed 2048x1197 canvas down (or up) to fill whatever
+            // room #hud-stage (still responsively sized via width/height:100% +
+            // maxWidth/maxHeight) actually has right now.
+            const [hudScale, setHudScale] = useState(1);
             const [cardScaleTweak, setCardScaleTweak] = useState(1.10); // independent tuning knob (1 = default)
             const [spellCardsUrl, setSpellCardsUrl] = useState(IMAGES.spellCards);
             useEffect(() => {
@@ -1949,22 +1985,48 @@ const boardSlotRef = useRef(null);
             }, []);
 
 
-            useEffect(() => {
-                const el = hudStageRef.current;
+            // #hud-stage is the responsive element (width/height:100% with
+            // maxWidth/maxHeight locking its 2048:1197 aspect ratio) -- its rendered
+            // width divided by the native 2048 is exactly the factor hud-stage-inner's
+            // fixed-size canvas needs to scale by to fill it, at any zoom level or
+            // window size. This uses a ref CALLBACK (not a ref object + mount-only
+            // effect) for the same reason the VM marker's step-size measurement does:
+            // this component has earlier-screen JSX branches (splash/char-select) that
+            // render before #hud-stage itself ever mounts, but a []-deps effect up
+            // here runs on the component's very FIRST render -- during one of those
+            // earlier screens, with hudStageRef.current still null -- and with an
+            // empty deps array it never gets a second chance to attach once #hud-stage
+            // actually appears. That left hudScale stuck at its initial default of 1
+            // forever (confirmed live: #hud-stage correctly measured its real
+            // responsive size, but hud-stage-inner never actually scaled to match).
+            // The callback re-fires whenever this exact DOM node mounts/unmounts,
+            // regardless of which render that happens on.
+            const hudStageRoRef = useRef(null);
+            const hudStageResizeHandlerRef = useRef(null);
+            const hudStageRefCallback = (el) => {
+                hudStageRef.current = el;
+                if (hudStageRoRef.current) {
+                    try { hudStageRoRef.current.disconnect(); } catch (e) {}
+                    hudStageRoRef.current = null;
+                }
+                if (hudStageResizeHandlerRef.current) {
+                    window.removeEventListener('resize', hudStageResizeHandlerRef.current);
+                    hudStageResizeHandlerRef.current = null;
+                }
                 if (!el) return;
                 const update = () => {
                     const r = el.getBoundingClientRect();
-                    setHudRect({ w: r.width, h: r.height });
+                    if (r.width > 0) setHudScale(r.width / HUD_NATIVE_W);
                 };
                 update();
-                const ro = new ResizeObserver(update);
-                ro.observe(el);
+                try {
+                    const ro = new ResizeObserver(update);
+                    ro.observe(el);
+                    hudStageRoRef.current = ro;
+                } catch (e) {}
                 window.addEventListener('resize', update);
-                return () => {
-                    try { ro.disconnect(); } catch (e) {}
-                    window.removeEventListener('resize', update);
-                };
-            }, []);
+                hudStageResizeHandlerRef.current = update;
+            };
 // FX (3s burst) + tiny synth sound. Easy to swap emojis for images later.
 const [fxEvents, setFxEvents] = useState([]); // {id, space, kind}
 const [cloudFx, setCloudFx] = useState(null); // {id, from, to}
@@ -6588,13 +6650,39 @@ return (
         overflow: 'hidden',
         background: '#1a1410'
     }}>
-        <div id="hud-stage" ref={hudStageRef} style={{
+        <div id="hud-stage" ref={hudStageRefCallback} style={{
             position: 'relative',
             width: '100%',
             height: '100%',
             maxWidth: 'calc(100vh * 2048 / 1197)',
             maxHeight: 'calc(100vw * 1197 / 2048)'
         }}>
+            {/* FIXED-CANVAS HUD SCALING FIX (Chris's zoom/window-resize drift report):
+                everything inside this inner wrapper is laid out at a FIXED native
+                pixel size (2048x1197, the HUD art's own resolution) that never
+                changes -- only this one wrapper's transform:scale(hudScale) changes,
+                computed from how much room #hud-stage actually has (see the
+                ResizeObserver effect on hudStageRef). Before this, #hud-stage itself
+                was the responsive element (width/height:100% + maxWidth/maxHeight),
+                so every descendant's percentage-based left/top correctly scaled with
+                it, but the many raw, unscaled "+ Npx" nudges layered on top (via CSS
+                calc(X% + Ypx) and transform: translate(Npx, Mpx)) did NOT scale --
+                they were only ever correct at whichever single zoom/window size they
+                were last tuned at. Freezing the whole tree at one native size and
+                scaling it as a single unit afterward means every percentage AND every
+                raw-px nudge inside it scale together, in lockstep, at any zoom or
+                window size -- which is exactly what "nailed into place" needs,
+                without having to hunt down and rewrite every individual nudge. */}
+            <div id="hud-stage-inner" style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: `${HUD_NATIVE_W}px`,
+                height: `${HUD_NATIVE_H}px`,
+                transform: `scale(${hudScale})`,
+                transformOrigin: 'top left'
+            }}>
+
             {/* Backboard HUD -- the 3-player layout swaps in Purple's portrait/rack/HP slot; the 4-player layout (HUD4P.jpg) adds Teal's too */}
             <img
                 className="hud"
@@ -8680,7 +8768,10 @@ const renderGrid = (playerKey, spells, styleBase) => {
                 );
             })()}
 
-        </div>
+        
+            </div>
+            {/* end hud-stage-inner */}
+</div>
     </div>
 );
         }
