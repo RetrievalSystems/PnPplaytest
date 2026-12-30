@@ -1914,7 +1914,13 @@ useEffect(() => {
             // room #hud-stage (still responsively sized via width/height:100% +
             // maxWidth/maxHeight) actually has right now.
             const [hudScale, setHudScale] = useState(1);
-            const [cardScaleTweak, setCardScaleTweak] = useState(1.10); // independent tuning knob (1 = default)
+            // Chris: crafted spell cards were rendering ~80% too big. Rather than touch
+            // CARD_BASE_SCALE or the renderGrid wrapper's separate scale(3) transform
+            // (each tied to its own earlier "make cards bigger" request, now stacked on
+            // top of each other), this tuning knob is the one safe place to correct the
+            // combined result: 1.10 / 1.8 brings the final on-screen size down to about
+            // where it should be without touching the positioning math at all.
+            const [cardScaleTweak, setCardScaleTweak] = useState(1.10 / 1.8); // independent tuning knob (1 = default)
             const [spellCardsUrl, setSpellCardsUrl] = useState(IMAGES.spellCards);
             useEffect(() => {
                 // Some builds store the sprite sheet in a subfolder (e.g. ./images/spells/)
@@ -2298,9 +2304,16 @@ const triggerFx = (space, kind = 'hit') => {
 };
 window.triggerFx = triggerFx;
 
-// Board coordinate helper (within the 690x690 overlay grid)
+// Board coordinate helper (within the overlay grid -- see BOARD_SIZE_PX below)
 const BOARD_COLS = ['A','B','C','D','E','F','G','H','I','J','K'];
-const BOARD_SIZE_PX = 690;
+// Was a stale 690 (leftover from an earlier board-art size) that no longer matched
+// #board-slot's actual rendered box, so the clickable grid/crop-cards/tokens only
+// covered the center of the board art instead of its full area. #board-slot renders
+// at 61.88% x 99% of the HUD's fixed 1688.7x987 native canvas (see HUD_NATIVE_W/H
+// and HUD_REFERENCE_VH near hudStageRef) minus small px insets, i.e. ~1045 x 977 at
+// Chris's calibrated window -- so 977 (the smaller/binding dimension, keeping the
+// grid square and fully inside board-slot with no overflow) is the correct size.
+const BOARD_SIZE_PX = 977;
 const CELL_PX = BOARD_SIZE_PX / 11;
 
 const spaceCenterPx = (space) => {
@@ -3100,7 +3113,8 @@ useEffect(() => {
                 }
                 newState.players[player].spellsCraftedThisTurn.push(spellKey);
 
-                logAction(`${cap(player)} crafted ${spell.name}`);
+                // Chris: what a player crafts should stay secret from opponents, so this
+                // is deliberately NOT logged (unlike casting, which stays visible).
                 setGameState(newState);
                 
                 // Sync spell inventory to opponent
@@ -6876,8 +6890,8 @@ return (
                             top: '50%',
                             left: '50%',
                             transform: 'translate(-50%, -50%)',
-                            width: '690px',
-                            height: '690px',
+                            width: `${BOARD_SIZE_PX}px`,
+                            height: `${BOARD_SIZE_PX}px`,
                             display: 'grid',
                             gridTemplateColumns: 'repeat(11, 1fr)',
                             gap: '2px'
@@ -7020,7 +7034,7 @@ return (
                                     const colorOffsetPx = (c) => {
                                         const idx = _presentColors.indexOf(c);
                                         if (idx === -1 || _presentColors.length < 2) return 0;
-                                        return (idx - (_presentColors.length - 1) / 2) * 18;
+                                        return (idx - (_presentColors.length - 1) / 2) * 25; // scaled with the 67->95px token resize
                                     };
                                     const canMove = validMoves.includes(space);
                                     const canMoveZombie = zombieValidMoves.includes(space);
@@ -7060,8 +7074,8 @@ return (
                                                 <div
                                                     className="absolute pointer-events-none"
                                                     style={{
-                                                        width: '56px',
-                                                        height: '56px',
+                                                        width: '79px',
+                                                        height: '79px',
                                                         border: gameState.currentPlayer === 'yellow' ? '3px solid #FACC15' : gameState.currentPlayer === 'purple' ? '3px solid #A855F7' : gameState.currentPlayer === 'teal' ? '3px solid #14B8A6' : '3px solid #60A5FA',
                                                         borderRadius: '999px',
                                                         boxShadow: gameState.currentPlayer === 'yellow' ? '0 0 18px rgba(250,204,21,0.65)' : gameState.currentPlayer === 'purple' ? '0 0 18px rgba(168,85,247,0.65)' : gameState.currentPlayer === 'teal' ? '0 0 18px rgba(20,184,166,0.65)' : '0 0 18px rgba(96,165,250,0.65)'
@@ -7162,8 +7176,8 @@ return (
 
                                             {yellow && (
                                                 <div className={`absolute${gameState.players.yellow.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '67px',
-                                                    height: '67px',
+                                                    width: '95px',
+                                                    height: '95px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('yellow')}px)`
                                                 }}>
@@ -7188,8 +7202,8 @@ return (
                                                         alt="Yellow wizard"
                                                         className="absolute"
                                                         style={{ 
-                                                            width: '67px', 
-                                                            height: '67px',
+                                                            width: '95px', 
+                                                            height: '95px',
                                                             objectFit: 'contain', 
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7199,8 +7213,8 @@ return (
                                             )}
                                             {blue && (
                                                 <div className={`absolute${gameState.players.blue.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '67px',
-                                                    height: '67px',
+                                                    width: '95px',
+                                                    height: '95px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('blue')}px)`
                                                 }}>
@@ -7225,8 +7239,8 @@ return (
                                                         alt="Blue wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '67px',
-                                                            height: '67px',
+                                                            width: '95px',
+                                                            height: '95px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7236,8 +7250,8 @@ return (
                                             )}
                                             {purple && (
                                                 <div className={`absolute${gameState.players.purple.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '67px',
-                                                    height: '67px',
+                                                    width: '95px',
+                                                    height: '95px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('purple')}px)`
                                                 }}>
@@ -7262,8 +7276,8 @@ return (
                                                         alt="Purple wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '67px',
-                                                            height: '67px',
+                                                            width: '95px',
+                                                            height: '95px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7273,8 +7287,8 @@ return (
                                             )}
                                             {teal && (
                                                 <div className={`absolute${gameState.players.teal.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '67px',
-                                                    height: '67px',
+                                                    width: '95px',
+                                                    height: '95px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('teal')}px)`
                                                 }}>
@@ -7299,8 +7313,8 @@ return (
                                                         alt="Teal wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '67px',
-                                                            height: '67px',
+                                                            width: '95px',
+                                                            height: '95px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7314,8 +7328,8 @@ return (
                                                     alt="Angry mob"
                                                     className="absolute"
                                                     style={{ 
-                                                        width: '56px', 
-                                                        height: '56px', 
+                                                        width: '79px', 
+                                                        height: '79px', 
                                                         objectFit: 'contain', 
                                                         filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))',
                                                         transform: (gameState.angryMob?.vanishing ? 'translate(-70px, -70px) scale(0)' : 'none'),
@@ -7339,8 +7353,8 @@ return (
                                                     key={i}
                                                     className="absolute cursor-pointer"
                                                     style={{
-                                                        width: '56px',
-                                                        height: '56px',
+                                                        width: '79px',
+                                                        height: '79px',
                                                         border: (selectedZombie === i || zombieAttackReady === i) ? '3px solid #60A5FA' : 'none',
                                                         borderRadius: '999px',
                                                         padding: '2px',
@@ -7647,27 +7661,28 @@ return (
                     maxHeight: '70vh',
                     display: 'flex',
                     flexDirection: 'column',
-                    background: 'rgba(10, 8, 6, 0.92)',
-                    border: '2px solid rgba(201, 162, 90, 0.8)',
-                    borderRadius: '10px',
+                    backgroundImage: 'url(./images/spell-tooltip-paper.png)',
+                    backgroundSize: '100% 100%',
+                    backgroundRepeat: 'no-repeat',
+                    borderRadius: '4px',
                     padding: '14px 18px',
-                    color: '#f0e6d2',
-                    fontFamily: 'inherit',
+                    color: '#3b2a1a',
+                    fontFamily: 'Georgia, "Iowan Old Style", serif',
                     fontSize: '15px',
                     lineHeight: 1.5,
                     zIndex: 999999,
                     pointerEvents: 'auto',
-                    boxShadow: '0 8px 30px rgba(0,0,0,0.6)'
+                    filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.5))'
                 }}>
-                    <div style={{ fontWeight: 'bold', marginBottom: '8px', textAlign: 'center', letterSpacing: '0.04em', color: '#e4c988', flexShrink: 0 }}>
-                        ACTION LOG <span style={{ fontWeight: 'normal', opacity: 0.6, fontSize: '12px' }}>(press L to hide)</span>
+                    <div style={{ fontWeight: 800, marginBottom: '8px', textAlign: 'center', letterSpacing: '0.04em', color: '#3b2a1a', flexShrink: 0 }}>
+                        ACTION LOG <span style={{ fontWeight: 'normal', opacity: 0.65, fontSize: '12px' }}>(press L to hide)</span>
                     </div>
                     <div ref={actionLogScrollRef} style={{ overflowY: 'auto', overscrollBehavior: 'contain' }}>
                         {actionLog.length === 0 ? (
                             <div style={{ opacity: 0.7, textAlign: 'center' }}>Nothing has happened yet.</div>
                         ) : (
                             actionLog.map((entry, i) => (
-                                <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(201,162,90,0.15)' }}>
+                                <div key={i} style={{ padding: '2px 0', borderBottom: '1px solid rgba(59,42,26,0.2)' }}>
                                     {entry.text}
                                 </div>
                             ))
