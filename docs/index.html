@@ -1914,13 +1914,13 @@ useEffect(() => {
             // room #hud-stage (still responsively sized via width/height:100% +
             // maxWidth/maxHeight) actually has right now.
             const [hudScale, setHudScale] = useState(1);
-            // Chris: crafted spell cards were rendering ~80% too big. Rather than touch
-            // CARD_BASE_SCALE or the renderGrid wrapper's separate scale(3) transform
-            // (each tied to its own earlier "make cards bigger" request, now stacked on
-            // top of each other), this tuning knob is the one safe place to correct the
-            // combined result: 1.10 / 1.8 brings the final on-screen size down to about
-            // where it should be without touching the positioning math at all.
-            const [cardScaleTweak, setCardScaleTweak] = useState(1.10 / 1.8); // independent tuning knob (1 = default)
+            // Chris: crafted spell cards were rendering ~80% too big, then (after that
+            // first correction) still ~180% too big. Rather than touch CARD_BASE_SCALE
+            // or the renderGrid wrapper's separate scale(3) transform (each tied to its
+            // own earlier "make cards bigger" request, now stacked on top of each
+            // other), this tuning knob is the one safe place to correct the combined
+            // result without touching the positioning math at all: 1.10 / 1.8 / 2.8.
+            const [cardScaleTweak, setCardScaleTweak] = useState(1.10 / 1.8 / 2.8); // independent tuning knob (1 = default)
             const [spellCardsUrl, setSpellCardsUrl] = useState(IMAGES.spellCards);
             useEffect(() => {
                 // Some builds store the sprite sheet in a subfolder (e.g. ./images/spells/)
@@ -2311,9 +2311,12 @@ const BOARD_COLS = ['A','B','C','D','E','F','G','H','I','J','K'];
 // covered the center of the board art instead of its full area. #board-slot renders
 // at 61.88% x 99% of the HUD's fixed 1688.7x987 native canvas (see HUD_NATIVE_W/H
 // and HUD_REFERENCE_VH near hudStageRef) minus small px insets, i.e. ~1045 x 977 at
-// Chris's calibrated window -- so 977 (the smaller/binding dimension, keeping the
-// grid square and fully inside board-slot with no overflow) is the correct size.
-const BOARD_SIZE_PX = 977;
+// Chris's calibrated window. 977 (filling board-slot's smaller/binding dimension
+// exactly) turned out ~15% too big in practice -- board.jpg has its own decorative
+// border/frame around the actual playable 11x11 area, so the grid shouldn't fill
+// board-slot's full box. 850 (977 / 1.15, per Chris's live visual feedback) is the
+// corrected size.
+const BOARD_SIZE_PX = 850;
 const CELL_PX = BOARD_SIZE_PX / 11;
 
 const spaceCenterPx = (space) => {
@@ -7034,7 +7037,7 @@ return (
                                     const colorOffsetPx = (c) => {
                                         const idx = _presentColors.indexOf(c);
                                         if (idx === -1 || _presentColors.length < 2) return 0;
-                                        return (idx - (_presentColors.length - 1) / 2) * 25; // scaled with the 67->95px token resize
+                                        return (idx - (_presentColors.length - 1) / 2) * 22; // scaled with the 67->83px token resize
                                     };
                                     const canMove = validMoves.includes(space);
                                     const canMoveZombie = zombieValidMoves.includes(space);
@@ -7074,8 +7077,8 @@ return (
                                                 <div
                                                     className="absolute pointer-events-none"
                                                     style={{
-                                                        width: '79px',
-                                                        height: '79px',
+                                                        width: '69px',
+                                                        height: '69px',
                                                         border: gameState.currentPlayer === 'yellow' ? '3px solid #FACC15' : gameState.currentPlayer === 'purple' ? '3px solid #A855F7' : gameState.currentPlayer === 'teal' ? '3px solid #14B8A6' : '3px solid #60A5FA',
                                                         borderRadius: '999px',
                                                         boxShadow: gameState.currentPlayer === 'yellow' ? '0 0 18px rgba(250,204,21,0.65)' : gameState.currentPlayer === 'purple' ? '0 0 18px rgba(168,85,247,0.65)' : gameState.currentPlayer === 'teal' ? '0 0 18px rgba(20,184,166,0.65)' : '0 0 18px rgba(96,165,250,0.65)'
@@ -7176,8 +7179,8 @@ return (
 
                                             {yellow && (
                                                 <div className={`absolute${gameState.players.yellow.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '95px',
-                                                    height: '95px',
+                                                    width: '83px',
+                                                    height: '83px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('yellow')}px)`
                                                 }}>
@@ -7202,8 +7205,8 @@ return (
                                                         alt="Yellow wizard"
                                                         className="absolute"
                                                         style={{ 
-                                                            width: '95px', 
-                                                            height: '95px',
+                                                            width: '83px', 
+                                                            height: '83px',
                                                             objectFit: 'contain', 
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7213,8 +7216,8 @@ return (
                                             )}
                                             {blue && (
                                                 <div className={`absolute${gameState.players.blue.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '95px',
-                                                    height: '95px',
+                                                    width: '83px',
+                                                    height: '83px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('blue')}px)`
                                                 }}>
@@ -7239,8 +7242,8 @@ return (
                                                         alt="Blue wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '95px',
-                                                            height: '95px',
+                                                            width: '83px',
+                                                            height: '83px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7250,8 +7253,8 @@ return (
                                             )}
                                             {purple && (
                                                 <div className={`absolute${gameState.players.purple.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '95px',
-                                                    height: '95px',
+                                                    width: '83px',
+                                                    height: '83px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('purple')}px)`
                                                 }}>
@@ -7276,8 +7279,8 @@ return (
                                                         alt="Purple wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '95px',
-                                                            height: '95px',
+                                                            width: '83px',
+                                                            height: '83px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7287,8 +7290,8 @@ return (
                                             )}
                                             {teal && (
                                                 <div className={`absolute${gameState.players.teal.eliminated ? ' hw-eliminated' : ''}`} style={{
-                                                    width: '95px',
-                                                    height: '95px',
+                                                    width: '83px',
+                                                    height: '83px',
                                                     pointerEvents: 'none',
                                                     transform: `translateX(${colorOffsetPx('teal')}px)`
                                                 }}>
@@ -7313,8 +7316,8 @@ return (
                                                         alt="Teal wizard"
                                                         className="absolute"
                                                         style={{
-                                                            width: '95px',
-                                                            height: '95px',
+                                                            width: '83px',
+                                                            height: '83px',
                                                             objectFit: 'contain',
                                                             filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))'
                                                         }}
@@ -7328,8 +7331,8 @@ return (
                                                     alt="Angry mob"
                                                     className="absolute"
                                                     style={{ 
-                                                        width: '79px', 
-                                                        height: '79px', 
+                                                        width: '69px', 
+                                                        height: '69px', 
                                                         objectFit: 'contain', 
                                                         filter: 'drop-shadow(0 6px 8px rgba(0,0,0,0.55))',
                                                         transform: (gameState.angryMob?.vanishing ? 'translate(-70px, -70px) scale(0)' : 'none'),
@@ -7353,8 +7356,8 @@ return (
                                                     key={i}
                                                     className="absolute cursor-pointer"
                                                     style={{
-                                                        width: '79px',
-                                                        height: '79px',
+                                                        width: '69px',
+                                                        height: '69px',
                                                         border: (selectedZombie === i || zombieAttackReady === i) ? '3px solid #60A5FA' : 'none',
                                                         borderRadius: '999px',
                                                         padding: '2px',
