@@ -1543,11 +1543,20 @@ const WHEEL_ONCE_PER_ROUND = false;
             // about a third slimmer than the others; Teal isn't under Yellow at all --
             // it sits opposite Blue (same top/height as Blue's box, just over on the
             // left side), nudged +10px right from its old mirrored left.
+            // 4-player-mode values below (is4PMode branches, and teal which only exists
+            // in 4P) come from Chris's marked-up reference image of the 4-player HUD
+            // (white rectangles = target death-rectangle/portrait boxes), converted
+            // from image pixels to % of the HUD's own extent. 2P/3P values are
+            // untouched -- no reference image for those yet.
             const PORTRAIT_CLICK_ANCHORS = {
-                yellow: { left: is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)', top: is4PMode ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
-                blue: { left: 'calc(83.1% + 100px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
-                purple: { left: 'calc(83.1% + 100px)', top: 'calc(25.2% + 180px)', width: '6.4%', height: '17.8%' },
-                teal: { left: 'calc(3.5% - 59px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' }
+                yellow: { left: is4PMode ? '0.77%' : 'calc(3.4% - 50px)', top: is4PMode ? '50.72%' : 'calc(4.2% + 30px)', width: is4PMode ? '7.71%' : '9.6%', height: is4PMode ? '18.17%' : '17.8%' },
+                blue: is4PMode
+                    ? { left: '91.51%', top: '1.37%', width: '7.63%', height: '17.19%' }
+                    : { left: 'calc(83.1% + 100px)', top: 'calc(4.2% + 30px)', width: '9.6%', height: '17.8%' },
+                purple: is4PMode
+                    ? { left: '91.43%', top: '51.18%', width: '7.63%', height: '17.97%' }
+                    : { left: 'calc(83.1% + 100px)', top: 'calc(25.2% + 180px)', width: '6.4%', height: '17.8%' },
+                teal: { left: '0.69%', top: '1.44%', width: '7.84%', height: '17.78%' }
             };
 
 const [charSelected, setCharSelected] = useState(null);
@@ -7935,7 +7944,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: is4PMode ? '52%' : '41%',
                             width: is4PMode ? '5%' : '20%',
-                            nudge: is4PMode ? { x: 25, y: 140 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: 48, y: 197 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7945,7 +7954,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '41%',
                             width: (is3PMode || is4PMode) ? '5%' : '20%',
-                            nudge: is4PMode ? { x: -25, y: -140 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -85, y: -190 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7956,7 +7965,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             right: '-2.2%',
                             top: '52%',
                             width: '5%',
-                            nudge: is4PMode ? { x: -25, y: 130 } : { x: 0, y: 0 },
+                            nudge: is4PMode ? { x: -85, y: 188 } : { x: 0, y: 0 },
                             zIndex: 3000
                         })}
 
@@ -7968,7 +7977,7 @@ const renderGrid = (playerKey, spells, styleBase) => {
                             left: '0.3%',
                             top: '41%',
                             width: '5%',
-                            nudge: { x: 20, y: -140 },
+                            nudge: { x: 48, y: -188 },
                             zIndex: 3000
                         })}
 
@@ -8263,9 +8272,9 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 // pre-combined (a hotspot needs an actual position here, not a
                                 // CSS transform layered on top, to land in the right place).
                                 left: gameState.currentPlayer === 'yellow'
-                                    ? (is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)')
+                                    ? (is4PMode ? '0.77%' : 'calc(3.4% - 50px)')
                                     : 'calc(83.1% + 100px)',
-                                top: (gameState.currentPlayer === 'yellow' && is4PMode) ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)',
+                                top: (gameState.currentPlayer === 'yellow' && is4PMode) ? '50.72%' : 'calc(4.2% + 30px)',
                                 width: '9.6%',
                                 height: '17.8%',
                                 borderRadius: '18px',
@@ -8290,10 +8299,10 @@ const renderGrid = (playerKey, spells, styleBase) => {
                                 // "click your portrait to end turn" hotspot (confirmed correct) --
                                 // not the live-portrait position used while still in the game.
                                 left: gameState.players.yellow.eliminated
-                                    ? (is4PMode ? 'calc(3.5% - 69px)' : 'calc(3.4% - 50px)')
+                                    ? (is4PMode ? '0.77%' : 'calc(3.4% - 50px)')
                                     : 'calc(3.5% - 65px)',
                                 top: gameState.players.yellow.eliminated
-                                    ? (is4PMode ? 'calc(8% - 5px + 320px)' : 'calc(4.2% + 30px)')
+                                    ? (is4PMode ? '50.72%' : 'calc(4.2% + 30px)')
                                     : (is4PMode ? 'calc(8% - 5px + 150px)' : 'calc(8% - 5px)'),
                                 width: '12.075%',
                                 height: 'auto',
