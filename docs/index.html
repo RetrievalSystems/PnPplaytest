@@ -6746,10 +6746,10 @@ return (
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    // Chris: yellow and purple (the bottom-row pair in 4P mode) sat
-                    // ~20px too high at the start of a game -- bumped the base anchor
-                    // from 25 to 45 to bring the whole 9-step track down uniformly.
-                    top: `${(hpHits.yellow || 0) * (97 / 9) + 45}px`,
+                    // Chris: yellow and purple (the bottom-row pair in 4P mode) needed
+                    // to come down further still -- 25 -> 45 (round 1), now 45 -> 65
+                    // (round 2, another 20px) to bring the whole 9-step track down.
+                    top: `${(hpHits.yellow || 0) * (97 / 9) + 65}px`,
                     transform: 'translateX(17px)',
                     height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                     background: `url(${IMAGES.hpVmMarker})`,
@@ -6762,7 +6762,9 @@ return (
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.blue || 0) * (97 / 9) + 25}px`,
+                    // Chris: blue and teal (the top-row pair in 4P mode) sat ~8px too
+                    // low -- 25 -> 17.
+                    top: `${(hpHits.blue || 0) * (97 / 9) + 17}px`,
                     transform: 'translateX(-10px)',
                     height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                     background: `url(${IMAGES.hpVmMarker})`,
@@ -6780,7 +6782,7 @@ return (
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.purple || 0) * (97 / 9) + 45}px`,
+                        top: `${(hpHits.purple || 0) * (97 / 9) + 65}px`,
                         transform: 'translateX(-10px)',
                         height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                         background: `url(${IMAGES.hpVmMarker})`,
@@ -6799,7 +6801,9 @@ return (
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.teal || 0) * (97 / 9) + 25}px`,
+                        // Chris: blue and teal (the top-row pair in 4P mode) sat ~8px too
+                        // low -- 25 -> 17.
+                        top: `${(hpHits.teal || 0) * (97 / 9) + 17}px`,
                         transform: 'translateX(17px)',
                         height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                         background: `url(${IMAGES.hpVmMarker})`,
@@ -7635,7 +7639,7 @@ return (
                                 return (
                                     <div style={{
                                         position: 'absolute',
-                                        left: 'calc(9% - 93px)',
+                                        left: 'calc(9% - 133px)', // Chris: shift the VM bar left another ~40px
                                         top: 'calc(80% - 220px)',
                                         width: '60%',
                                         height: '30%',
@@ -7687,9 +7691,10 @@ return (
                     left: '50%',
                     transform: 'translateX(-50%)',
                     // Chris: the paper sheet behind the text was a touch small for the
-                    // text it holds -- bumped ~10% (520->572 / 86->94.6vw cap, padding
-                    // scaled to match) rather than changing the text itself.
-                    width: 'min(572px, 94.6vw)',
+                    // text it holds -- bumped ~10% (520->572, round 1), then another 20%
+                    // on top of that (round 2: 572*1.2=686 / padding 20*1.2=24), rather
+                    // than changing the text itself.
+                    width: 'min(686px, 96vw)',
                     maxHeight: '70vh',
                     display: 'flex',
                     flexDirection: 'column',
@@ -7697,7 +7702,7 @@ return (
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat',
                     borderRadius: '4px',
-                    padding: '15px 20px',
+                    padding: '18px 24px',
                     color: '#3b2a1a',
                     fontFamily: 'Georgia, "Iowan Old Style", serif',
                     fontSize: '15px',
