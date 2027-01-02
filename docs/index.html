@@ -6746,9 +6746,12 @@ return (
                 <div style={{
                     position: 'absolute',
                     left: 0, right: 0,
-                    top: `${(hpHits.yellow || 0) * (97 / 9) + 25}px`,
+                    // Chris: yellow and purple (the bottom-row pair in 4P mode) sat
+                    // ~20px too high at the start of a game -- bumped the base anchor
+                    // from 25 to 45 to bring the whole 9-step track down uniformly.
+                    top: `${(hpHits.yellow || 0) * (97 / 9) + 45}px`,
                     transform: 'translateX(17px)',
-                    height: '14px',
+                    height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                     background: `url(${IMAGES.hpVmMarker})`,
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat'
@@ -6761,7 +6764,7 @@ return (
                     left: 0, right: 0,
                     top: `${(hpHits.blue || 0) * (97 / 9) + 25}px`,
                     transform: 'translateX(-10px)',
-                    height: '14px',
+                    height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                     background: `url(${IMAGES.hpVmMarker})`,
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat'
@@ -6777,9 +6780,9 @@ return (
                     <div style={{
                         position: 'absolute',
                         left: 0, right: 0,
-                        top: `${(hpHits.purple || 0) * (97 / 9) + 25}px`,
+                        top: `${(hpHits.purple || 0) * (97 / 9) + 45}px`,
                         transform: 'translateX(-10px)',
-                        height: '14px',
+                        height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                         background: `url(${IMAGES.hpVmMarker})`,
                         backgroundSize: '100% 100%',
                         backgroundRepeat: 'no-repeat'
@@ -6798,7 +6801,7 @@ return (
                         left: 0, right: 0,
                         top: `${(hpHits.teal || 0) * (97 / 9) + 25}px`,
                         transform: 'translateX(17px)',
-                        height: '14px',
+                        height: '15.4px', // Chris: bars were a little skinny -- 14px * 1.1
                         background: `url(${IMAGES.hpVmMarker})`,
                         backgroundSize: '100% 100%',
                         backgroundRepeat: 'no-repeat'
@@ -7683,7 +7686,10 @@ return (
                     top: '8%',
                     left: '50%',
                     transform: 'translateX(-50%)',
-                    width: 'min(520px, 86vw)',
+                    // Chris: the paper sheet behind the text was a touch small for the
+                    // text it holds -- bumped ~10% (520->572 / 86->94.6vw cap, padding
+                    // scaled to match) rather than changing the text itself.
+                    width: 'min(572px, 94.6vw)',
                     maxHeight: '70vh',
                     display: 'flex',
                     flexDirection: 'column',
@@ -7691,7 +7697,7 @@ return (
                     backgroundSize: '100% 100%',
                     backgroundRepeat: 'no-repeat',
                     borderRadius: '4px',
-                    padding: '14px 18px',
+                    padding: '15px 20px',
                     color: '#3b2a1a',
                     fontFamily: 'Georgia, "Iowan Old Style", serif',
                     fontSize: '15px',
